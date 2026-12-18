@@ -25,6 +25,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/mock-idp/**").permitAll() // Allow login without token
                 .requestMatchers("/error").permitAll()
+                .requestMatchers("/v3/api-docs/**").permitAll()
+                .requestMatchers("/actuator/health").permitAll()
                 .anyRequest().authenticated() // Everything else requires a token
             )
             .oauth2ResourceServer(oauth2 -> oauth2

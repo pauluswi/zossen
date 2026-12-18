@@ -1,7 +1,7 @@
 # 🏦 Zossen - Zero-Trust Banking Platform
 
-![Java](https://img.shields.io/badge/Java-17-orange?style=for-the-badge&logo=java)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.2-brightgreen?style=for-the-badge&logo=springboot)
+![Java](https://img.shields.io/badge/Java-25-orange?style=for-the-badge&logo=java)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-brightgreen?style=for-the-badge&logo=springboot)
 ![React](https://img.shields.io/badge/React-18-blue?style=for-the-badge&logo=react)
 ![Vite](https://img.shields.io/badge/Vite-5.0-purple?style=for-the-badge&logo=vite)
 ![Security](https://img.shields.io/badge/Security-Zero%20Trust-red?style=for-the-badge&logo=security)
@@ -27,6 +27,30 @@ This showcase serves as a practical example of how to build secure, compliant, a
 
 ---
 
+## 🚀 Local Development
+
+The showcase runs directly on your machine; Docker and external identity, banking, or cloud platforms are not required. Its identity provider and banking behavior are local mocks, and the H2 database is in-memory (data resets when the backend stops).
+
+**Prerequisites:** Java 25, Maven, Node.js, and npm.
+
+```sh
+# Run backend tests and start the Spring Boot API from the repository root
+mvn test
+mvn spring-boot:run -pl backend
+```
+
+In another terminal:
+
+```sh
+cd backoffice-ui
+npm install
+npm run dev
+```
+
+The UI is available at `http://localhost:5173`. The backend exposes its OpenAPI document at `http://localhost:8080/v3/api-docs` and a health check at `http://localhost:8080/actuator/health`.
+
+---
+
 ## 📚 Project Documentation
 
 This README serves as the central hub for all project documentation.
@@ -34,6 +58,7 @@ This README serves as the central hub for all project documentation.
 ### 📄 Project Overview
 
 - **[Z-Trust Platform Overview](docs/Z-TRUST.md)**: A detailed overview of the project's goals, principles, and security features.
+- **[Evolving Requirements V2](docs/REQUIREMENT_V2.md)**: The proposed mock-first roadmap for expanding the security showcase.
 
 ### 🏛️ Core Architecture & Design
 

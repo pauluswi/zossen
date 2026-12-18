@@ -31,20 +31,18 @@ This showcase serves as a practical example of how to build secure, compliant, a
 
 The showcase runs directly on your machine; Docker and external identity, banking, or cloud platforms are not required. Its identity provider and banking behavior are local mocks, and the H2 database is in-memory (data resets when the backend stops).
 
-**Prerequisites:** Java 25, Maven, Node.js, and npm.
+**Prerequisites:** Java 25, Node.js, npm, and internet access on first run. If Maven is not installed, the script downloads Maven 3.9.12 into your user cache (`~/.cache/zossen`).
 
 ```sh
-# Run backend tests and start the Spring Boot API from the repository root
-mvn test
-mvn spring-boot:run -pl backend
+./demo.sh
 ```
 
-In another terminal:
+The script starts the backend, waits for its health check, then starts the UI. Press `Ctrl+C` to stop both. It runs `npm ci` automatically if frontend dependencies are missing.
+
+To run tests separately:
 
 ```sh
-cd backoffice-ui
-npm install
-npm run dev
+~/.cache/zossen/apache-maven-3.9.12/bin/mvn test
 ```
 
 The UI is available at `http://localhost:5173`. The backend exposes its OpenAPI document at `http://localhost:8080/v3/api-docs` and a health check at `http://localhost:8080/actuator/health`.

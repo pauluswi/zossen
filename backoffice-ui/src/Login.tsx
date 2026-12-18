@@ -1,24 +1,30 @@
 import * as React from 'react';
-import Avatar from '@mui/material/Avatar';
-import Button from '@mui/material/Button';
-import CssBaseline from '@mui/material/CssBaseline';
-import TextField from '@mui/material/TextField';
-import Box from '@mui/material/Box';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import Typography from '@mui/material/Typography';
-import Container from '@mui/material/Container';
-import { createTheme, ThemeProvider } from '@mui/material/styles';
-import MenuItem from '@mui/material/MenuItem';
-import Select from '@mui/material/Select';
-import InputLabel from '@mui/material/InputLabel';
-import FormControl from '@mui/material/FormControl';
+import { ArrowRight, BadgeCheck, Fingerprint, LockKeyhole, ShieldCheck } from 'lucide-react';
+import {
+  Alert,
+  Box,
+  Button,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Paper,
+  Select,
+  TextField,
+  Typography,
+} from '@mui/material';
 import axios from 'axios';
-
-const theme = createTheme();
 
 interface LoginProps {
   onLoginSuccess: (token: string, username: string) => void;
 }
+
+const demoUsers = [
+  { username: 'alice', label: 'Alice', detail: 'Teller · Branch' },
+  { username: 'bob', label: 'Bob', detail: 'Supervisor · Operations · MFA' },
+  { username: 'charlie', label: 'Charlie', detail: 'Auditor · Compliance' },
+  { username: 'david', label: 'David', detail: 'Administrator · IT Security · MFA' },
+  { username: 'eve', label: 'Eve', detail: 'Fraud analyst · Risk' },
+];
 
 export default function Login({ onLoginSuccess }: LoginProps) {
   const [username, setUsername] = React.useState('bob');
@@ -104,52 +110,62 @@ export default function Login({ onLoginSuccess }: LoginProps) {
       console.error('Login failed');
       setError(axios.isAxiosError(err)
         ? err.response?.data?.detail || 'Authentication failed. Check your credentials and try again.'
-        : 'Authentication failed.');
+        : err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <ThemeProvider theme={theme}>
-      <Container component="main" maxWidth="xs">
-        <CssBaseline />
-        <Box
-          sx={{
-            marginTop: 8,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-          }}
-        >
-          <Avatar sx={{ m: 1, bgcolor: 'secondary.main' }}>
-            <LockOutlinedIcon />
-          </Avatar>
-          <Typography component="h1" variant="h5">
-            Backoffice Banking Operations
-          </Typography>
-          <Box component="form" onSubmit={handleSubmit} noValidate sx={{ mt: 1, width: '100%' }}>
+    <main className="login-screen">
+      <aside className="login-aside">
+        <a className="login-brand" href="/" aria-label="Zossen home">
+          <span className="login-brand-mark"><ShieldCheck size={22} /></span>
+          <span>zossen</span>
+        </a>
+        <div className="login-aside-content">
+          <div className="login-overline"><span /> TRUST, BUILT INTO EVERY ACTION</div>
+          <h1>Banking operations,<br /><em>without blind spots.</em></h1>
+          <p>A local security showcase for identity-aware transaction approvals and tamper-evident audit.</p>
+          <div className="login-assurance-list">
+            <div><span className="assurance-icon"><Fingerprint size={18} /></span><span><strong>Verify every identity</strong><small>OIDC authorization code + PKCE</small></span></div>
+            <div><span className="assurance-icon"><LockKeyhole size={18} /></span><span><strong>Protect every session</strong><small>Short-lived, RS256-signed access</small></span></div>
+            <div><span className="assurance-icon"><BadgeCheck size={18} /></span><span><strong>Prove every decision</strong><small>Policy checks and audit events</small></span></div>
+          </div>
+        </div>
+        <div className="login-aside-footer"><span className="status-dot" /> Local mock environment <span className="aside-footer-divider">·</span> No external platforms</div>
+      </aside>
 
-            <FormControl fullWidth margin="normal">
-              <InputLabel id="user-select-label">Demo User</InputLabel>
+      <section className="login-main">
+        <div className="login-main-top"><span>SECURE BACKOFFICE</span><span className="login-top-indicator"><span className="status-dot" /> Demo environment</span></div>
+        <Paper className="login-card" elevation={0}>
+          <div className="login-card-icon"><LockKeyhole size={21} /></div>
+          <Typography className="login-card-kicker">WELCOME BACK</Typography>
+          <Typography component="h2" className="login-card-title">Sign in to your workspace</Typography>
+          <Typography className="login-card-description">
+            Choose a synthetic identity to explore role-based access.
+          </Typography>
+
+          <Box component="form" onSubmit={handleSubmit} className="login-form">
+            <FormControl fullWidth>
+              <InputLabel id="user-select-label">Demo identity</InputLabel>
               <Select
                 labelId="user-select-label"
                 id="user-select"
                 value={username}
-                label="Demo User"
-                disabled={Boolean(challengeId)}
-                onChange={(e) => setUsername(e.target.value as string)}
+                label="Demo identity"
+                disabled={Boolean(challengeId) || loading}
+                onChange={(event) => setUsername(event.target.value)}
               >
-                <MenuItem value="alice">Alice — Teller / Branch</MenuItem>
-                <MenuItem value="bob">Bob — Supervisor / Operations (MFA)</MenuItem>
-                <MenuItem value="charlie">Charlie — Auditor / Compliance</MenuItem>
-                <MenuItem value="david">David — Admin / IT Security (MFA)</MenuItem>
-                <MenuItem value="eve">Eve — Fraud Analyst / Risk</MenuItem>
+                {demoUsers.map(user => (
+                  <MenuItem key={user.username} value={user.username}>
+                    <span className="demo-user-option"><strong>{user.label}</strong><small>{user.detail}</small></span>
+                  </MenuItem>
+                ))}
               </Select>
             </FormControl>
 
             <TextField
-              margin="normal"
               fullWidth
               name="password"
               label="Demo password"
@@ -157,45 +173,46 @@ export default function Login({ onLoginSuccess }: LoginProps) {
               id="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              disabled={Boolean(challengeId)}
+              disabled={Boolean(challengeId) || loading}
+              autoComplete="current-password"
               required
             />
 
             {challengeId && (
-              <>
+              <div className="mfa-panel">
+                <div className="mfa-heading"><span className="mfa-icon"><Fingerprint size={18} /></span><span><strong>Additional verification</strong><small>Enter the simulated one-time code.</small></span></div>
                 <TextField
-                  margin="normal"
                   fullWidth
                   label="One-time code"
                   value={otp}
-                  onChange={(event) => setOtp(event.target.value)}
-                  inputProps={{ inputMode: 'numeric', maxLength: 6 }}
+                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  inputProps={{ inputMode: 'numeric', maxLength: 6, 'aria-label': 'One-time code' }}
+                  autoComplete="one-time-code"
                   required
+                  autoFocus
                 />
-                <Typography color="text.secondary" variant="body2">
-                  Local demo OTP: {demoOtp}
-                </Typography>
-              </>
+                <div className="demo-otp-note">Demo OTP <strong>{demoOtp}</strong></div>
+              </div>
             )}
 
-            {error && (
-              <Typography color="error" variant="body2" sx={{ mt: 1 }}>
-                {error}
-              </Typography>
-            )}
+            {error && <Alert severity="error" role="alert">{error}</Alert>}
 
             <Button
               type="submit"
               fullWidth
               variant="contained"
-              disabled={loading}
-              sx={{ mt: 3, mb: 2 }}
+              size="large"
+              disabled={loading || (Boolean(challengeId) && otp.length !== 6)}
+              endIcon={!loading && <ArrowRight size={17} />}
+              className="login-submit"
             >
-              {loading ? 'Verifying...' : challengeId ? 'Verify OTP' : 'Sign In with OIDC'}
+              {loading ? 'Verifying securely…' : challengeId ? 'Verify and continue' : 'Continue securely'}
             </Button>
           </Box>
-        </Box>
-      </Container>
-    </ThemeProvider>
+          <div className="login-card-footer"><LockKeyhole size={13} /> Credentials stay in this local demo</div>
+        </Paper>
+        <div className="login-main-footer">Protected by local identity and policy controls <span>·</span> Zossen security showcase</div>
+      </section>
+    </main>
   );
 }

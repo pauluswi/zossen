@@ -39,7 +39,11 @@ import { visuallyHidden } from '@mui/utils';
 import axios from 'axios';
 
 // Mock Data (In a real app, this would come from GET /backoffice/approvals)
-const MOCK_APPROVALS = [
+interface Approval extends Data {
+  makerComment: string;
+}
+
+const MOCK_APPROVALS: Approval[] = [
   { id: 1, ref: '025093000001', type: 'ADJUSTMENT', amount: 150.00, createdBy: 'user_ops_01', date: '2026-01-25 09:30:00', makerComment: 'Manual adjustment for failed ATM withdrawal.' },
   { id: 2, ref: '025101500002', type: 'REFUND', amount: 500.00, createdBy: 'user_ops_02', date: '2026-01-25 10:15:22', makerComment: 'Customer complaint ref: C-123. Double charge.' },
   { id: 3, ref: '024142000003', type: 'FEE_OVERRIDE', amount: 25.00, createdBy: 'user_ops_01', date: '2026-01-24 14:20:10', makerComment: 'Waiving monthly fee for VIP customer.' },
@@ -114,11 +118,13 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
 
   // Drawer State
   const [drawerOpen, setDrawerOpen] = React.useState(false);
-  const [selectedApproval, setSelectedApproval] = React.useState<any | null>(null);
+  const [selectedApproval, setSelectedApproval] = React.useState<Approval | null>(null);
 
   // Filters
   const [refNo, setRefNo] = React.useState('');
   const [type, setType] = React.useState('ALL');
+  const [startDate, setStartDate] = React.useState('');
+  const [endDate, setEndDate] = React.useState('');
 
   // Pagination & Sorting
   const [page, setPage] = React.useState(0);
@@ -130,6 +136,9 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
   const filteredApprovals = approvals.filter((item) => {
     if (type !== 'ALL' && item.type !== type) return false;
     if (refNo && !item.ref.includes(refNo)) return false;
+    const approvalDate = item.date.slice(0, 10);
+    if (startDate && approvalDate < startDate) return false;
+    if (endDate && approvalDate > endDate) return false;
     return true;
   });
 
@@ -173,7 +182,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
     setSelected(newSelected);
   };
 
-  const handleRowClick = (row: any) => {
+  const handleRowClick = (row: Approval) => {
       setSelectedApproval(row);
       setDrawerOpen(true);
   };
@@ -288,9 +297,21 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
 
   return (
     <Box sx={{ width: '100%' }}>
-      <Typography variant="h5" component="h2" color="primary" gutterBottom>
-        Pending Approvals
-      </Typography>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} mb={2}>
+        <Box>
+          <Typography variant="h5" component="h2" gutterBottom sx={{ mb: 0.4 }}>
+            Pending approvals
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Review and decide on high-impact transaction requests.
+          </Typography>
+        </Box>
+        <Chip
+          label={`${filteredApprovals.length} awaiting review`}
+          size="small"
+          sx={{ color: '#176b5b', bgcolor: '#edf7f2', fontWeight: 650 }}
+        />
+      </Stack>
 
       {/* Filters */}
       <Paper sx={{ p: 2, mb: 2 }}>
@@ -304,7 +325,8 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                     setRefNo(e.target.value);
                     setPage(0);
                 }}
-                placeholder="Search Ref No..."
+                placeholder="e.g. 025093"
+                size="small"
                 />
             </Grid>
             <Grid item xs={12} md={2}>
@@ -312,8 +334,13 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                 label="Start Date"
                 type="date"
                 fullWidth
+                size="small"
+                value={startDate}
+                onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setPage(0);
+                }}
                 InputLabelProps={{ shrink: true }}
-                defaultValue="2026-01-01"
                 />
             </Grid>
             <Grid item xs={12} md={2}>
@@ -321,16 +348,23 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                 label="End Date"
                 type="date"
                 fullWidth
+                size="small"
+                value={endDate}
+                onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setPage(0);
+                }}
                 InputLabelProps={{ shrink: true }}
-                defaultValue="2026-01-31"
                 />
             </Grid>
             <Grid item xs={12} md={3}>
                 <FormControl fullWidth>
-                <InputLabel>Type</InputLabel>
+                <InputLabel id="approval-type-label">Type</InputLabel>
                 <Select
+                    labelId="approval-type-label"
                     value={type}
                     label="Type"
+                    size="small"
                     onChange={(e) => {
                         setType(e.target.value as string);
                         setPage(0);
@@ -346,10 +380,10 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                 </Select>
                 </FormControl>
             </Grid>
-            <Grid item xs={12} md={2}>
-                <Button variant="contained" fullWidth>Search</Button>
-            </Grid>
         </Grid>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+          Filters apply as you type. Select a row to inspect its request details.
+        </Typography>
       </Paper>
 
       {/* Bulk Action Toolbar */}
@@ -407,6 +441,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                     <TableRow>
                     <TableCell padding="checkbox">
                         <Checkbox
+                            inputProps={{ 'aria-label': 'Select all filtered approvals' }}
                             color="primary"
                             indeterminate={selected.length > 0 && selected.length < filteredApprovals.length}
                             checked={filteredApprovals.length > 0 && selected.length === filteredApprovals.length}
@@ -450,6 +485,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                             >
                                 <TableCell padding="checkbox" onClick={(event) => handleCheckboxClick(event, row.id)}>
                                     <Checkbox
+                                        inputProps={{ 'aria-label': `Select ${row.ref}` }}
                                         color="primary"
                                         checked={isItemSelected}
                                     />
@@ -468,6 +504,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                                         <IconButton
                                             color="success"
                                             size="small"
+                                            aria-label={`Approve ${row.ref}`}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               handleSingleApprove(row.id, row.ref, row.type);
@@ -478,6 +515,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                                         <IconButton
                                             color="error"
                                             size="small"
+                                            aria-label={`Reject ${row.ref}`}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               handleSingleRejectOpen(row.id);

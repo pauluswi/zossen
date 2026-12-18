@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { Shield, LogOut } from 'lucide-react'
+import { Activity, BadgeCheck, Fingerprint, LogOut, ShieldCheck } from 'lucide-react'
 import axios from 'axios'
+import CssBaseline from '@mui/material/CssBaseline'
+import { ThemeProvider, createTheme } from '@mui/material/styles'
 import Login from './Login'
 import Approvals from './Approvals'
 import AuditTrail from './AuditTrail'
@@ -11,19 +13,67 @@ interface LogEntry {
   time: string;
 }
 
+const theme = createTheme({
+  palette: {
+    mode: 'light',
+    primary: { main: '#176b5b', dark: '#105144', light: '#e8f4f0' },
+    secondary: { main: '#294c46' },
+    success: { main: '#25836d' },
+    warning: { main: '#b7791f' },
+    error: { main: '#bd4d4d' },
+    background: { default: '#f5f7f6', paper: '#ffffff' },
+    text: { primary: '#172b27', secondary: '#687873' },
+    divider: '#e7ece9',
+  },
+  shape: { borderRadius: 12 },
+  typography: {
+    fontFamily: '"DM Sans", "Segoe UI", sans-serif',
+    button: { fontWeight: 650, textTransform: 'none' },
+    h5: { fontWeight: 700, letterSpacing: '-0.025em' },
+    h6: { fontWeight: 650, letterSpacing: '-0.02em' },
+  },
+  components: {
+    MuiPaper: {
+      styleOverrides: {
+        root: { border: '1px solid #e7ece9', boxShadow: '0 8px 26px rgba(30, 55, 48, 0.045)' },
+      },
+    },
+    MuiButton: {
+      styleOverrides: {
+        root: { borderRadius: 9, paddingInline: 16 },
+        contained: { boxShadow: 'none' },
+      },
+    },
+    MuiTableCell: {
+      styleOverrides: {
+        head: { color: '#687873', fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' },
+        root: { borderColor: '#edf0ee' },
+      },
+    },
+  },
+})
+
+const roleLabels: Record<string, string> = {
+  alice: 'Teller',
+  bob: 'Supervisor',
+  charlie: 'Auditor',
+  david: 'Administrator',
+  eve: 'Fraud analyst',
+}
+
 function App() {
   const [token, setToken] = useState<string | null>(null)
   const [currentUser, setCurrentUser] = useState<string | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
 
-  const addLog = (msg: string, type: 'info' | 'success' | 'error' | 'warning' = 'info') => {
+  const addLog = (msg: string, type: LogEntry['type'] = 'info') => {
     setLogs(prev => [{ msg, type, time: new Date().toLocaleTimeString() }, ...prev])
   }
 
   const handleLoginSuccess = (newToken: string, username: string) => {
     setToken(newToken)
     setCurrentUser(username)
-    addLog(`User '${username}' logged in successfully.`, 'success')
+    setLogs([{ msg: `Secure session started for ${username}.`, type: 'success', time: new Date().toLocaleTimeString() }])
   }
 
   const handleLogout = async () => {
@@ -32,8 +82,8 @@ function App() {
         await axios.post('/mock-idp/logout', {}, {
           headers: { Authorization: `Bearer ${token}` }
         })
-      } catch (error) {
-        console.error('Logout request failed', error)
+      } catch {
+        addLog('Session could not be revoked by the server.', 'error')
       }
     }
     setToken(null)
@@ -41,79 +91,108 @@ function App() {
     setLogs([])
   }
 
-  // If not authenticated, show Login screen
-  if (!token) {
-    return <Login onLoginSuccess={handleLoginSuccess} />
-  }
-
-  // Determine which page to show based on user role
-  // In our mock setup: 'auditor' user sees Audit Trail, everyone else sees Approvals
-  const isAuditor = currentUser === 'charlie';
-
   return (
-    <div className="min-h-screen p-8 max-w-7xl mx-auto bg-gray-50">
-      <header className="mb-8 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Shield className="w-10 h-10 text-blue-600" />
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900">Backoffice Banking Operations</h1>
-            <p className="text-gray-500">Zero-Trust Transaction Approval Portal</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-sm font-medium text-gray-700">
-            Logged in as: <span className="text-blue-600 font-bold uppercase">{currentUser}</span>
-          </span>
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-2 px-4 py-2 text-sm text-red-600 bg-red-50 rounded-md hover:bg-red-100 transition"
-          >
-            <LogOut className="w-4 h-4" /> Logout
-          </button>
-        </div>
-      </header>
-
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-        {/* Main Content: Approvals Table OR Audit Trail */}
-        <div className="lg:col-span-3">
-          {isAuditor ? (
-            <AuditTrail token={token} />
-          ) : (
-            <Approvals
-              token={token}
-              currentUser={currentUser || 'unknown'}
-              onLog={addLog}
-            />
-          )}
-        </div>
-
-        {/* Right Panel: System Log (Visible to everyone for demo purposes) */}
-        <div className="lg:col-span-1 bg-gray-900 text-gray-100 p-6 rounded-xl shadow-lg font-mono text-sm h-[600px] flex flex-col sticky top-8">
-          <h2 className="text-gray-400 font-semibold mb-4 border-b border-gray-700 pb-2 flex justify-between items-center">
-            <span>System Audit Log</span>
-            <span className="text-xs font-normal text-gray-500">Live Stream</span>
-          </h2>
-          <div className="flex-1 overflow-y-auto space-y-2 pr-2 custom-scrollbar">
-            {logs.length === 0 && <span className="text-gray-600 italic">Waiting for events...</span>}
-            {logs.map((log, i) => (
-              <div key={i} className="flex gap-3 animate-fade-in">
-                <span className="text-gray-500 shrink-0">[{log.time}]</span>
-                <span className={
-                  log.type === 'success' ? 'text-green-400' :
-                  log.type === 'error' ? 'text-red-400' :
-                  log.type === 'warning' ? 'text-yellow-400' : 'text-blue-300'
-                }>
-                  {log.msg}
-                </span>
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      {!token ? (
+        <Login onLoginSuccess={handleLoginSuccess} />
+      ) : (
+        <div className="workspace">
+          <header className="topbar">
+            <a className="brand" href="/" aria-label="Zossen home">
+              <span className="brand-mark"><ShieldCheck size={21} strokeWidth={2.2} /></span>
+              <span className="brand-name">zossen<span> / operations</span></span>
+            </a>
+            <div className="topbar-right">
+              <span className="environment-badge"><span className="status-dot" /> Local demo</span>
+              <span className="topbar-divider" />
+              <div className="user-summary">
+                <span className="user-avatar">{currentUser?.slice(0, 1).toUpperCase()}</span>
+                <span className="user-label"><strong>{currentUser}</strong><small>{roleLabels[currentUser ?? ''] ?? 'Team member'}</small></span>
               </div>
-            ))}
-          </div>
-          <div className="mt-4 pt-2 border-t border-gray-700 text-center">
-            <span className="text-xs text-gray-500 uppercase tracking-widest">For Demo Only</span>
-          </div>
+              <button className="logout-button" onClick={handleLogout} aria-label="Sign out">
+                <LogOut size={17} /><span>Sign out</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="workspace-content">
+            <div className="workspace-heading">
+              <div>
+                <div className="eyebrow"><span className="eyebrow-line" /> ZERO-TRUST BACKOFFICE</div>
+                <h1>{currentUser === 'charlie' ? 'Audit & oversight' : 'Transaction approvals'}</h1>
+                <p>Review sensitive activity with identity, policy, and audit controls in one place.</p>
+              </div>
+              <div className="secure-session"><BadgeCheck size={17} /><span>Secure session active</span></div>
+            </div>
+
+            <section className="trust-strip" aria-label="Security status">
+              <div className="trust-item">
+                <span className="trust-icon"><Fingerprint size={19} /></span>
+                <span><small>Identity</small><strong>Verified</strong></span>
+              </div>
+              <span className="trust-separator" />
+              <div className="trust-item">
+                <span className="trust-icon"><ShieldCheck size={19} /></span>
+                <span><small>Access policy</small><strong>Enforced per request</strong></span>
+              </div>
+              <span className="trust-separator" />
+              <div className="trust-item">
+                <span className="trust-icon"><Activity size={19} /></span>
+                <span><small>Token signing</small><strong>RS256 · 15 min</strong></span>
+              </div>
+            </section>
+
+            <div className="workspace-grid">
+              <section className="primary-workspace">
+                {currentUser === 'charlie' ? (
+                  <AuditTrail token={token} />
+                ) : (
+                  <Approvals
+                    token={token}
+                    currentUser={currentUser || 'unknown'}
+                    onLog={addLog}
+                  />
+                )}
+              </section>
+
+              <aside className="activity-panel">
+                <div className="activity-heading">
+                  <div>
+                    <div className="eyebrow">THIS SESSION</div>
+                    <h2>Activity</h2>
+                  </div>
+                  <span className="activity-icon"><Activity size={17} /></span>
+                </div>
+                <p className="activity-description">Actions from your current workspace appear here.</p>
+                <div className="activity-list" aria-live="polite">
+                  {logs.length === 0 ? (
+                    <div className="activity-empty">
+                      <span className="empty-icon"><Activity size={20} /></span>
+                      <strong>No activity yet</strong>
+                      <span>Updates will appear as you work.</span>
+                    </div>
+                  ) : logs.map((log, index) => (
+                    <div className="activity-entry" key={`${log.time}-${index}`}>
+                      <span className={`activity-marker activity-marker-${log.type}`} />
+                      <div className="activity-copy">
+                        <span>{log.msg}</span>
+                        <time>{log.time}</time>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="activity-footnote"><span className="status-dot" /> Activity is local to this session</div>
+              </aside>
+            </div>
+            <footer className="workspace-footer">
+              <span>© Zossen · Security showcase</span>
+              <span>Mock environment — no real banking systems connected</span>
+            </footer>
+          </main>
         </div>
-      </div>
-    </div>
+      )}
+    </ThemeProvider>
   )
 }
 

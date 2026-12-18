@@ -25,9 +25,30 @@ export default function Login({ onLoginSuccess }: LoginProps) {
   const [password, setPassword] = React.useState('DemoPass123!');
   const [challengeId, setChallengeId] = React.useState<string | null>(null);
   const [demoOtp, setDemoOtp] = React.useState<string | null>(null);
+  const [codeVerifier, setCodeVerifier] = React.useState<string | null>(null);
+  const [authState, setAuthState] = React.useState<string | null>(null);
   const [otp, setOtp] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+
+  const base64Url = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+  const randomValue = () => base64Url(crypto.getRandomValues(new Uint8Array(32)));
+
+  const exchangeCode = async (code: string, verifier: string) => {
+    const response = await axios.post('/oauth2/token', {
+      grant_type: 'authorization_code',
+      client_id: 'zossen-ui',
+      redirect_uri: `${window.location.origin}/auth/callback`,
+      code,
+      code_verifier: verifier
+    });
+    onLoginSuccess(response.data.access_token, username);
+  };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -36,22 +57,51 @@ export default function Login({ onLoginSuccess }: LoginProps) {
 
     try {
       if (challengeId) {
-        const response = await axios.post('/mock-idp/mfa/verify', {
-          challengeId,
+        const response = await axios.post('/oauth2/authorize/mfa', {
+          challenge_id: challengeId,
           otp
         });
-        onLoginSuccess(response.data.access_token, username);
+        if (!codeVerifier || !authState || !response.data.code || response.data.state !== authState) {
+          throw new Error('Authorization code flow could not be completed.');
+        }
+        setChallengeId(null);
+        setDemoOtp(null);
+        setCodeVerifier(null);
+        setAuthState(null);
+        await exchangeCode(response.data.code, codeVerifier);
       } else {
-        const response = await axios.post('/mock-idp/login', { username, password });
+        const verifier = randomValue();
+        const challenge = base64Url(new Uint8Array(await crypto.subtle.digest(
+          'SHA-256',
+          new TextEncoder().encode(verifier)
+        )));
+        const state = randomValue();
+        const response = await axios.post('/oauth2/authorize', {
+          response_type: 'code',
+          client_id: 'zossen-ui',
+          redirect_uri: `${window.location.origin}/auth/callback`,
+          scope: 'openid profile email',
+          state,
+          nonce: randomValue(),
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+          username,
+          password
+        });
         if (response.data.status === 'MFA_REQUIRED') {
+          setCodeVerifier(verifier);
+          setAuthState(state);
           setChallengeId(response.data.challenge_id);
           setDemoOtp(response.data.demo_otp);
         } else {
-          onLoginSuccess(response.data.access_token, username);
+          if (response.data.state !== state) {
+            throw new Error('Authorization state validation failed.');
+          }
+          await exchangeCode(response.data.code, verifier);
         }
       }
     } catch (err) {
-      console.error("Login failed", err);
+      console.error('Login failed');
       setError(axios.isAxiosError(err)
         ? err.response?.data?.detail || 'Authentication failed. Check your credentials and try again.'
         : 'Authentication failed.');
@@ -141,7 +191,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
               disabled={loading}
               sx={{ mt: 3, mb: 2 }}
             >
-              {loading ? 'Verifying...' : challengeId ? 'Verify OTP' : 'Sign In'}
+              {loading ? 'Verifying...' : challengeId ? 'Verify OTP' : 'Sign In with OIDC'}
             </Button>
           </Box>
         </Box>

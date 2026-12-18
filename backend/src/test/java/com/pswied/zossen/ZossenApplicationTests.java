@@ -3,6 +3,12 @@ package com.pswied.zossen;
 import com.pswied.zossen.mockidp.jwt.JwtTokenGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jwt.SignedJWT;
+import com.pswied.zossen.mockidp.jwt.JwtKeyProvider;
+import com.pswied.zossen.mockidp.session.MockSession;
+import com.pswied.zossen.mockidp.session.MockSessionService;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -11,13 +17,22 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Date;
+import java.util.Map;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:zossen-test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE")
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:zossen-test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
+        "zossen.security.key-directory=target/test-keys"
+})
 @AutoConfigureMockMvc
 class ZossenApplicationTests {
 
@@ -29,6 +44,12 @@ class ZossenApplicationTests {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private JwtKeyProvider keyProvider;
+
+    @Autowired
+    private MockSessionService sessionService;
 
     @Test
     void approveTransaction_withAdminRole_shouldSucceed() throws Exception {
@@ -225,5 +246,223 @@ class ZossenApplicationTests {
                         .param("transactionId", "025093000007")
                         .header("Authorization", "Bearer " + auditorToken))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void oidcDiscoveryAndJwks_arePublicAndExposeRsaKeyMetadata() throws Exception {
+        mockMvc.perform(get("/.well-known/openid-configuration"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.issuer").value("http://localhost:8080"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.code_challenge_methods_supported[0]").value("S256"));
+
+        mockMvc.perform(get("/oauth2/jwks"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.keys[0].kty").value("RSA"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.keys[0].kid").isNotEmpty());
+    }
+
+    @Test
+    void oidcAuthorizationCode_requiresPkceAndCanBeRefreshedAndRevoked() throws Exception {
+        String verifier = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._~";
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        String auth = mockMvc.perform(post("/oauth2/authorize")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(authorizationRequest("charlie", "openid email", challenge)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.status").value("AUTHORIZED"))
+                .andReturn().getResponse().getContentAsString();
+        String code = objectMapper.readTree(auth).get("code").asText();
+
+        mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("authorization_code", code, verifier + "x", null)))
+                .andExpect(status().isBadRequest());
+
+        String tokenResponse = mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("authorization_code", code, verifier, null)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.scope").value("openid email"))
+                .andReturn().getResponse().getContentAsString();
+        SignedJWT idToken = SignedJWT.parse(objectMapper.readTree(tokenResponse).get("id_token").asText());
+        org.junit.jupiter.api.Assertions.assertEquals("test-nonce",
+                idToken.getJWTClaimsSet().getStringClaim("nonce"));
+        org.junit.jupiter.api.Assertions.assertEquals("zossen-ui",
+                idToken.getJWTClaimsSet().getAudience().getFirst());
+        org.junit.jupiter.api.Assertions.assertEquals("charlie@zossen.local",
+                idToken.getJWTClaimsSet().getStringClaim("email"));
+
+        String tokens = mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("authorization_code", code, verifier, null)))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertNotNull(tokens);
+    }
+
+    @Test
+    void oidcMfaAuthorization_preservesMfaContextAcrossRefresh() throws Exception {
+        String verifier = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._~";
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        String auth = mockMvc.perform(post("/oauth2/authorize")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(authorizationRequest("bob", "openid profile", challenge)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.status").value("MFA_REQUIRED"))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode challengeResponse = objectMapper.readTree(auth);
+        String codeResponse = mockMvc.perform(post("/oauth2/authorize/mfa")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "challenge_id", challengeResponse.get("challenge_id").asText(),
+                                "otp", challengeResponse.get("demo_otp").asText()))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String code = objectMapper.readTree(codeResponse).get("code").asText();
+        String tokenResponse = mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("authorization_code", code, verifier, null)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode initialTokens = objectMapper.readTree(tokenResponse);
+        String accessToken = initialTokens.get("access_token").asText();
+        String refreshToken = initialTokens.get("refresh_token").asText();
+
+        String refreshed = mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("refresh_token", null, null, refreshToken)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String refreshedAccessToken = objectMapper.readTree(refreshed).get("access_token").asText();
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("pwd", "otp"),
+                SignedJWT.parse(refreshedAccessToken).getJWTClaimsSet().getStringListClaim("amr"));
+
+        mockMvc.perform(post("/oauth2/revoke")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "client_id", "zossen-ui",
+                                "token", objectMapper.readTree(refreshed).get("refresh_token").asText(),
+                                "token_type_hint", "refresh_token"))))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/userinfo").header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void reusedRefreshToken_revokesItsTokenFamily() throws Exception {
+        String verifier = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._~";
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        String auth = mockMvc.perform(post("/oauth2/authorize")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(authorizationRequest("charlie", "openid profile email", challenge)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String tokenResponse = mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("authorization_code",
+                                objectMapper.readTree(auth).get("code").asText(), verifier, null)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode tokens = objectMapper.readTree(tokenResponse);
+        String rotated = mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("refresh_token", null, null,
+                                tokens.get("refresh_token").asText())))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        mockMvc.perform(post("/oauth2/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tokenRequest("refresh_token", null, null,
+                                tokens.get("refresh_token").asText())))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/userinfo")
+                        .header("Authorization", "Bearer " +
+                                objectMapper.readTree(rotated).get("access_token").asText()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void signingKeyRotation_keepsPreviousKeysValidAndRequiresAdmin() throws Exception {
+        String previousToken = tokenGenerator.generateToken("key-rotation-admin", List.of("ROLE_BANK_ADMIN"));
+        String previousKid = SignedJWT.parse(previousToken).getHeader().getKeyID();
+        mockMvc.perform(post("/oauth2/admin/keys/rotate")
+                        .header("Authorization", "Bearer " + previousToken))
+                .andExpect(status().isOk());
+
+        String newToken = tokenGenerator.generateToken("new-key-user", List.of("ROLE_USER"));
+        org.junit.jupiter.api.Assertions.assertNotEquals(previousKid,
+                SignedJWT.parse(newToken).getHeader().getKeyID());
+        mockMvc.perform(get("/userinfo").header("Authorization", "Bearer " + previousToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/oauth2/admin/keys/rotate")
+                        .header("Authorization", "Bearer " + newToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void resourceServer_rejectsIncorrectJwtIssuerAndAudience() throws Exception {
+        String wrongIssuer = signedToken("wrong-issuer", "http://attacker.invalid", "zossen-api");
+        String wrongAudience = signedToken("wrong-audience", "http://localhost:8080", "other-api");
+
+        mockMvc.perform(get("/userinfo").header("Authorization", "Bearer " + wrongIssuer))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/userinfo").header("Authorization", "Bearer " + wrongAudience))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private String authorizationRequest(String username, String scope, String challenge) throws Exception {
+        return objectMapper.writeValueAsString(Map.of(
+                "response_type", "code",
+                "client_id", "zossen-ui",
+                "redirect_uri", "http://localhost:5173/auth/callback",
+                "scope", scope,
+                "state", "test-state",
+                "nonce", "test-nonce",
+                "code_challenge", challenge,
+                "code_challenge_method", "S256",
+                "username", username,
+                "password", "DemoPass123!"));
+    }
+
+    private String tokenRequest(String grantType, String code, String verifier, String refreshToken)
+            throws Exception {
+        Map<String, String> request = new java.util.HashMap<>();
+        request.put("grant_type", grantType);
+        request.put("client_id", "zossen-ui");
+        request.put("redirect_uri", "http://localhost:5173/auth/callback");
+        if (code != null) {
+            request.put("code", code);
+            request.put("code_verifier", verifier);
+        }
+        if (refreshToken != null) {
+            request.put("refresh_token", refreshToken);
+        }
+        return objectMapper.writeValueAsString(request);
+    }
+
+    private String signedToken(String username, String issuer, String audience) {
+        MockSession session = sessionService.create(username, Instant.now().plusSeconds(900));
+        JwtKeyProvider.PrivateKeyWithId key = keyProvider.getActiveSigningKey();
+        return Jwts.builder()
+                .setSubject(username)
+                .setIssuer(issuer)
+                .setAudience(audience)
+                .setIssuedAt(new Date())
+                .setExpiration(Date.from(Instant.now().plusSeconds(900)))
+                .setId(session.getId())
+                .setHeaderParam("kid", key.keyId())
+                .signWith(key.privateKey(), SignatureAlgorithm.RS256)
+                .compact();
     }
 }

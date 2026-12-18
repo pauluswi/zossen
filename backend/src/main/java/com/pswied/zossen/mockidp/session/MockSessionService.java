@@ -59,4 +59,9 @@ public class MockSessionService {
                 .map(session -> session.getUsername().equals(username))
                 .orElse(false);
     }
+
+    @Transactional(readOnly = true)
+    public MockSession findById(String sessionId) {
+        return sessionRepository.findById(sessionId).orElse(null);
+    }
 }

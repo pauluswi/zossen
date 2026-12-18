@@ -2,7 +2,20 @@
 
 Run `./demo.sh`, then use the local mock identity provider to obtain a bearer token. All accounts are synthetic and use the demo password `DemoPass123!`.
 
-## Login without MFA
+## OAuth2/OIDC authorization code with PKCE
+
+The UI uses this local simulation of the authorization-code flow. Discovery and JWKS are public:
+
+```sh
+curl -s http://localhost:8080/.well-known/openid-configuration | jq
+curl -s http://localhost:8080/oauth2/jwks | jq
+```
+
+`POST /oauth2/authorize` accepts the registered client (`zossen-ui`), exact local redirect URI (`http://localhost:5173/auth/callback` or `http://127.0.0.1:5173/auth/callback`), `response_type=code`, scopes containing `openid`, `state`, `nonce`, an S256 challenge, and mock username/password. It returns an authorization code in JSON rather than redirecting. MFA-enabled accounts first receive an `MFA_REQUIRED` response; submit its `challenge_id` and `demo_otp` to `POST /oauth2/authorize/mfa`. Exchange the returned code once at `POST /oauth2/token` with `grant_type=authorization_code`, client ID, redirect URI, and original PKCE `code_verifier`. The response contains an RS256 access token, ID token, and opaque refresh token. Refresh-token grants rotate the token; reusing a rotated token revokes the associated session. `POST /oauth2/revoke` accepts either token and invalidates the associated session. `GET /userinfo` requires a valid access token.
+
+The signing-key administration endpoint is `POST /oauth2/admin/keys/rotate` and requires a bank administrator. Public keys, including prior keys needed to verify unexpired JWTs, are exposed from JWKS.
+
+## Legacy direct login
 
 Charlie (auditor) authenticates with a password and immediately receives a token:
 

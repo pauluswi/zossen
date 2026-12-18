@@ -27,9 +27,15 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .csrf(AbstractHttpConfigurer::disable) // Disable CSRF for stateless APIs
             .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/.well-known/openid-configuration", "/oauth2/jwks",
+                        "/oauth2/authorize", "/oauth2/authorize/mfa", "/oauth2/token", "/oauth2/revoke")
+                    .permitAll()
                 .requestMatchers("/mock-idp/login", "/mock-idp/mfa/verify").permitAll()
                 .requestMatchers("/mock-idp/admin/**")
                     .hasAnyAuthority("ROLE_ADMIN", "ROLE_BANK_ADMIN")
+                .requestMatchers("/oauth2/admin/**")
+                    .hasAnyAuthority("ROLE_ADMIN", "ROLE_BANK_ADMIN")
+                .requestMatchers("/userinfo").authenticated()
                 .requestMatchers("/mock-idp/logout").authenticated()
                 .requestMatchers("/error").permitAll()
                 .requestMatchers("/v3/api-docs/**").permitAll()

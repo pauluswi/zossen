@@ -39,7 +39,7 @@ public final class MockIdpDtos {
 
         public static AuthenticationResponse authenticated(String token, String sessionId) {
             return new AuthenticationResponse(
-                    "AUTHENTICATED", token, "Bearer", 3600, sessionId, null, null, null);
+                    "AUTHENTICATED", token, "Bearer", 900, sessionId, null, null, null);
         }
     }
 

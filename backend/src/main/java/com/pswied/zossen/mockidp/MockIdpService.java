@@ -29,7 +29,7 @@ public class MockIdpService {
 
     private static final int MAX_FAILED_LOGINS = 5;
     private static final int MAX_MFA_ATTEMPTS = 5;
-    private static final long ACCESS_TOKEN_SECONDS = 3600;
+    private static final long SESSION_SECONDS = 3600;
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Z][A-Z0-9_]{1,63}");
 
     private final MockUserRepository userRepository;
@@ -86,13 +86,10 @@ public class MockIdpService {
         user.setLockedUntil(null);
         userRepository.save(user);
         if (user.isMfaEnabled()) {
-            challenges.entrySet().removeIf(entry -> entry.getValue().expiresAt().isBefore(now));
-            String challengeId = UUID.randomUUID().toString();
-            String otp = String.format("%06d", secureRandom.nextInt(1_000_000));
-            challenges.put(challengeId, new MfaChallenge(username, otp, now.plus(5, ChronoUnit.MINUTES)));
+            MfaChallenge challenge = createMfaChallenge(username, now);
             auditService.logTransaction(username, "MFA_CHALLENGE", "N/A", "SUCCESS",
                     "Password accepted; simulated MFA challenge issued");
-            return AuthenticationResponse.mfaRequired(challengeId, otp);
+            return AuthenticationResponse.mfaRequired(challenge.challengeId(), challenge.otp());
         }
 
         return issueToken(user, false);
@@ -102,22 +99,7 @@ public class MockIdpService {
     public AuthenticationResponse verifyMfa(String challengeId, String otp) {
         requireText(challengeId, "Challenge ID");
         requireText(otp, "One-time code");
-        MfaChallenge challenge = challenges.get(challengeId);
-        if (challenge == null || challenge.expiresAt().isBefore(Instant.now())) {
-            challenges.remove(challengeId);
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "MFA challenge is invalid or expired");
-        }
-        if (!challenge.otp().equals(otp)) {
-            int attempts = challenge.failedAttempts() + 1;
-            if (attempts >= MAX_MFA_ATTEMPTS) {
-                challenges.remove(challengeId);
-            } else {
-                challenges.put(challengeId,
-                        new MfaChallenge(challenge.username(), challenge.otp(), challenge.expiresAt(), attempts));
-            }
-            auditService.logSecurityEvent(challenge.username(), "MFA_FAILURE", "One-time code verification failed");
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid one-time code");
-        }
+        MfaChallenge challenge = validateMfaChallenge(challengeId, otp);
 
         challenges.remove(challengeId);
         MockUser user = userRepository.findById(challenge.username())
@@ -125,6 +107,51 @@ public class MockIdpService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable"));
         return issueToken(user, true);
+    }
+
+    @Transactional(noRollbackFor = ResponseStatusException.class)
+    public AuthorizationAuthentication beginAuthorization(String username, String password) {
+        requireText(username, "Username");
+        requireText(password, "Password");
+        MockUser user = userRepository.findById(username).orElse(null);
+        if (user == null) {
+            passwordEncoder.matches(password, dummyPasswordHash);
+            auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Invalid authorization credentials");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
+        }
+        Instant now = Instant.now();
+        if (!user.isActive()) {
+            auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Inactive account login rejected");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
+        }
+        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.LOCKED, "Account is temporarily locked");
+        }
+        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+            recordFailedLogin(user);
+            auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Authorization password verification failed");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
+        }
+
+        user.setFailedLoginAttempts(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+        if (user.isMfaEnabled()) {
+            MfaChallenge challenge = createMfaChallenge(username, now);
+            return new AuthorizationAuthentication(null, challenge.challengeId(), challenge.otp());
+        }
+        return new AuthorizationAuthentication(identity(user, false), null, null);
+    }
+
+    @Transactional(noRollbackFor = ResponseStatusException.class)
+    public AuthenticatedIdentity verifyAuthorizationMfa(String challengeId, String otp) {
+        MfaChallenge challenge = validateMfaChallenge(challengeId, otp);
+        challenges.remove(challengeId);
+        MockUser user = userRepository.findById(challenge.username())
+                .filter(MockUser::isActive)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable"));
+        return identity(user, true);
     }
 
     @Transactional
@@ -215,7 +242,7 @@ public class MockIdpService {
     }
 
     private AuthenticationResponse issueToken(MockUser user, boolean mfaAuthenticated) {
-        Instant expiresAt = Instant.now().plusSeconds(ACCESS_TOKEN_SECONDS);
+        Instant expiresAt = Instant.now().plusSeconds(SESSION_SECONDS);
         MockSession session = sessionService.create(user.getUsername(), expiresAt);
         String role = "ROLE_" + user.getRole();
         String token = tokenGenerator.generateToken(user.getUsername(), List.of(role),
@@ -223,6 +250,43 @@ public class MockIdpService {
         auditService.logTransaction(user.getUsername(), "AUTHENTICATION_SUCCESS", session.getId(),
                 "SUCCESS", mfaAuthenticated ? "Password and simulated OTP verified" : "Password verified");
         return AuthenticationResponse.authenticated(token, session.getId());
+    }
+
+    private MfaChallenge createMfaChallenge(String username, Instant now) {
+        challenges.entrySet().removeIf(entry -> entry.getValue().expiresAt().isBefore(now));
+        String challengeId = UUID.randomUUID().toString();
+        String otp = String.format("%06d", secureRandom.nextInt(1_000_000));
+        MfaChallenge challenge = new MfaChallenge(username, otp, now.plus(5, ChronoUnit.MINUTES));
+        challenges.put(challengeId, challenge);
+        return new MfaChallenge(username, otp, challenge.expiresAt(), 0, challengeId);
+    }
+
+    private MfaChallenge validateMfaChallenge(String challengeId, String otp) {
+        requireText(challengeId, "Challenge ID");
+        requireText(otp, "One-time code");
+        MfaChallenge challenge = challenges.get(challengeId);
+        if (challenge == null || challenge.expiresAt().isBefore(Instant.now())) {
+            challenges.remove(challengeId);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "MFA challenge is invalid or expired");
+        }
+        if (!challenge.otp().equals(otp)) {
+            int attempts = challenge.failedAttempts() + 1;
+            if (attempts >= MAX_MFA_ATTEMPTS) {
+                challenges.remove(challengeId);
+            } else {
+                challenges.put(challengeId,
+                        new MfaChallenge(challenge.username(), challenge.otp(), challenge.expiresAt(), attempts,
+                                challenge.challengeId()));
+            }
+            auditService.logSecurityEvent(challenge.username(), "MFA_FAILURE", "One-time code verification failed");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid one-time code");
+        }
+        return challenge;
+    }
+
+    private static AuthenticatedIdentity identity(MockUser user, boolean mfaAuthenticated) {
+        return new AuthenticatedIdentity(user.getUsername(), "ROLE_" + user.getRole(),
+                user.getDepartment(), mfaAuthenticated);
     }
 
     private void recordFailedLogin(MockUser user) {
@@ -267,9 +331,20 @@ public class MockIdpService {
         }
     }
 
-    private record MfaChallenge(String username, String otp, Instant expiresAt, int failedAttempts) {
+    public record AuthenticatedIdentity(String username, String role, String department,
+                                        boolean mfaAuthenticated) {
+    }
+
+    public record AuthorizationAuthentication(AuthenticatedIdentity identity, String challengeId, String demoOtp) {
+        public boolean requiresMfa() {
+            return identity == null;
+        }
+    }
+
+    private record MfaChallenge(String username, String otp, Instant expiresAt, int failedAttempts,
+                                String challengeId) {
         private MfaChallenge(String username, String otp, Instant expiresAt) {
-            this(username, otp, expiresAt, 0);
+            this(username, otp, expiresAt, 0, UUID.randomUUID().toString());
         }
     }
 }

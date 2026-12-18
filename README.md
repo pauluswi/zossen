@@ -29,7 +29,7 @@ This showcase serves as a practical example of how to build secure, compliant, a
 
 ## 🚀 Local Development
 
-The showcase runs directly on your machine; Docker and external identity, banking, or cloud platforms are not required. The identity provider and banking behavior are local mocks. User accounts and sessions are stored in a local H2 database under `~/.cache/zossen` and survive backend restarts; transient audit events and MFA challenges remain in memory.
+The showcase runs directly on your machine; Docker and external identity, banking, or cloud platforms are not required. The identity provider and banking behavior are local mocks. User accounts, sessions, refresh tokens, and RSA signing keys are stored under `~/.cache/zossen`; transient audit events, MFA challenges, and authorization codes remain in memory.
 
 **Prerequisites:** Java 25, Node.js, npm, and internet access on first run. If Maven is not installed, the script downloads Maven 3.9.12 into your user cache (`~/.cache/zossen`).
 
@@ -45,7 +45,7 @@ To run tests separately:
 ~/.cache/zossen/apache-maven-3.9.12/bin/mvn test
 ```
 
-The UI is available at `http://localhost:5173`. Demo password: `DemoPass123!`. Bob (supervisor) and David (admin) require a simulated OTP, which is shown in the UI for the local demo. The backend exposes its OpenAPI document at `http://localhost:8080/v3/api-docs` and a health check at `http://localhost:8080/actuator/health`.
+The UI is available at `http://localhost:5173`. Demo password: `DemoPass123!`. Bob (supervisor) and David (admin) require a simulated OTP, which is shown in the UI for the local demo. Sign-in uses a local OAuth2/OIDC authorization-code flow with PKCE S256. The backend exposes discovery at `http://localhost:8080/.well-known/openid-configuration`, JWKS at `http://localhost:8080/oauth2/jwks`, its OpenAPI document at `http://localhost:8080/v3/api-docs`, and a health check at `http://localhost:8080/actuator/health`.
 
 ---
 
@@ -67,7 +67,7 @@ High-level diagrams and specifications that define the system's structure and be
 - **[Architectural Trade-Offs](docs/architecture/TRADE-OFF.md)**: Summary of key architectural trade-offs made.
 - **[European Standards and Regulatory Alignment](docs/EUROPEAN_STANDARDS.md)**: Details on how the project aligns with European financial regulations and information security standards.
 - **[Architecture Diagram](docs/Arch.md)**: Visual overview of all system components and their interactions.
-- **[Authentication Flow](docs/AUTH-FLOW.md)**: Step-by-step diagram of the user authentication and token flow.
+- **[Authentication Flow](docs/AUTH_FLOW.md)**: Step-by-step diagram of the user authentication and token flow.
 - **[Audit & Risk Event Specification](docs/AUDIT_RISK_EVENT.md)**: The detailed design document for the BaFin-style audit and risk engine.
 
 ### 📦 Components

@@ -1,8 +1,9 @@
 package com.pswied.zossen.mockidp.jwt;
 
-import io.jsonwebtoken.Jwts;
 import com.pswied.zossen.mockidp.session.MockSession;
 import com.pswied.zossen.mockidp.session.MockSessionService;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
@@ -29,20 +30,51 @@ public class JwtTokenGenerator {
 
     public String generateToken(String username, List<String> roles, String department,
                                 boolean mfaAuthenticated, MockSession session) {
-        long issuedAt = session.getCreatedAt().toEpochMilli();
+        return generateToken(username, roles, department, mfaAuthenticated, session, "openid profile email");
+    }
+
+    public String generateToken(String username, List<String> roles, String department,
+                                boolean mfaAuthenticated, MockSession session, String scope) {
+        long issuedAt = System.currentTimeMillis();
+        JwtKeyProvider.PrivateKeyWithId signingKey = keyProvider.getActiveSigningKey();
         return Jwts.builder()
                 .setSubject(username)
-                .setIssuer("http://localhost:8080/mock-idp")
+                .setIssuer("http://localhost:8080")
+                .setAudience("zossen-api")
                 .setIssuedAt(new Date(issuedAt))
-                .setExpiration(Date.from(session.getExpiresAt()))
+                .setExpiration(new Date(issuedAt + 900_000))
                 .setId(session.getId())
                 .addClaims(Map.of(
                         "realm_access", Map.of("roles", roles),
-                        "scope", "openid profile email",
+                        "scope", scope,
                         "department", department,
                         "amr", mfaAuthenticated ? List.of("pwd", "otp") : List.of("pwd")
                 ))
-                .signWith(keyProvider.getSecretKey())
+                .setHeaderParam("kid", signingKey.keyId())
+                .signWith(signingKey.privateKey(), SignatureAlgorithm.RS256)
                 .compact();
+    }
+
+    public String generateIdToken(String username, String clientId, String nonce, String department,
+                                  List<String> roles, boolean mfaAuthenticated, long issuedAtMillis,
+                                  String scope) {
+        JwtKeyProvider.PrivateKeyWithId signingKey = keyProvider.getActiveSigningKey();
+        var claims = Jwts.builder()
+                .setSubject(username)
+                .setIssuer("http://localhost:8080")
+                .setAudience(clientId)
+                .setIssuedAt(new Date(issuedAtMillis))
+                .setExpiration(new Date(issuedAtMillis + 900_000))
+                .claim("nonce", nonce)
+                .claim("department", department)
+                .claim("realm_access", Map.of("roles", roles))
+                .claim("amr", mfaAuthenticated ? List.of("pwd", "otp") : List.of("pwd"))
+                .claim("auth_time", issuedAtMillis / 1000)
+                .setHeaderParam("kid", signingKey.keyId());
+        if (List.of(scope.split("\\s+")).contains("email")) {
+            claims.claim("email", username + "@zossen.local")
+                    .claim("email_verified", true);
+        }
+        return claims.signWith(signingKey.privateKey(), SignatureAlgorithm.RS256).compact();
     }
 }

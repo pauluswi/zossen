@@ -1,32 +1,29 @@
 # Authentication Flow
 
 ```text
-[Backoffice UI]
-      |
-      | 1. Username + password
-      v
-[Local Mock IdP] ---- BCrypt password verification
-      |
-      +---- MFA-enabled user? ---- short-lived challenge + local demo OTP
-      |                                      |
-      |                                OTP verification
-      v
-Signed JWT + persisted session (jti)
-      |
-      | 2. Bearer token
-      v
+[Backoffice UI] -- username/password + PKCE S256 challenge --> [Local Mock IdP]
+      |                                                         |
+      |                     BCrypt verification + optional simulated MFA
+      |                                                         |
+      |<------ short-lived authorization code (JSON response) --|
+      |                                                         |
+      |----- code + PKCE verifier ----------------------------->|
+      |<------ RS256 access token, ID token, refresh token ------|
+      |                                                         |
+      +-------------------- bearer access token ----------------+
+                                                                v
 [Spring Security Resource Server]
       |
-      | 3. Verify signature, issuer, expiration,
-      |    and active server-side session
+      | Verify RS256 signature, issuer, audience, expiration,
+      | and active server-side session
       v
 [Z-Trust API Gateway]
       |
-      | 4. Enforce role policy and audit decision
+      | Enforce role policy and audit decision
       v
 [Secure Transaction Service] ---> [Mock Core Banking]
 ```
 
-Logout and administrator session revocation invalidate the backing session, so the token is rejected on its next protected request. Seeded users share the local demo password `DemoPass123!`: alice (teller), bob (supervisor, MFA), charlie (auditor), david (admin, MFA), and eve (fraud analyst).
+The mock authorize endpoint accepts credentials as JSON and returns an authorization code instead of redirecting a browser; this keeps the demonstration local while exercising PKCE. Refresh tokens rotate on use, and detected reuse revokes the associated session and token family. Logout, token revocation, and administrator session revocation invalidate the backing session, so tokens are rejected on their next protected request.
 
-MFA challenges and audit events are in memory. Users and sessions are persisted in local H2 storage. Signing keys are regenerated when the application restarts, invalidating previously issued JWTs.
+Signing keys persist under `~/.cache/zossen/keys`; rotation publishes old public keys in JWKS so existing tokens remain verifiable until they expire. Users, sessions, and refresh-token state persist in local H2 storage. Audit events, MFA challenges, and authorization codes remain in memory. Seeded users share the local demo password `DemoPass123!`: alice (teller), bob (supervisor, MFA), charlie (auditor), david (admin, MFA), and eve (fraud analyst).

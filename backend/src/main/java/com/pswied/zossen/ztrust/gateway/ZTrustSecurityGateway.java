@@ -19,7 +19,8 @@ public class ZTrustSecurityGateway {
 
     private final SecureTransactionService transactionService;
     private final AuditService auditService;
-    private static final Set<String> REQUIRED_ROLES = Set.of("ROLE_ADMIN", "ROLE_SUPERVISOR");
+    private static final Set<String> REQUIRED_ROLES = Set.of(
+            "ROLE_ADMIN", "ROLE_SUPERVISOR", "ROLE_BANK_ADMIN", "ROLE_BANK_SUPERVISOR");
 
     public ZTrustSecurityGateway(SecureTransactionService transactionService, AuditService auditService) {
         this.transactionService = transactionService;

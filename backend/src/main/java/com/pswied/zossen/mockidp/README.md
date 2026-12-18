@@ -1,159 +1,42 @@
-# 🪪 Mock Identity Provider (Mock Keycloak)
+# Mock Identity Provider
 
-**JWT Issuer Simulation for Zero-Trust Architecture**
+The local Mock IdP demonstrates a password-based login, a simulated MFA step, JWT issuance, and server-side session management without a third-party identity service. It is intentionally a small demonstration service, not an OAuth2/OIDC provider or production IAM system.
 
-## Overview
+## Synthetic accounts
 
-The **Mock Identity Provider (Mock IdP)** simulates an external OAuth2 / OpenID Connect Identity Provider, such as Keycloak, for development and architectural demonstration purposes.
+All seeded users use the demo password `DemoPass123!`.
 
-This module exists to decouple authentication concerns from business logic, allowing the platform to demonstrate Zero-Trust enforcement without requiring a live Keycloak deployment.
+| Username | Role | Department | MFA |
+|---|---|---|---|
+| alice | `BANK_TELLER` | `BRANCH` | No |
+| bob | `BANK_SUPERVISOR` | `OPERATIONS` | Yes |
+| charlie | `BANK_AUDITOR` | `COMPLIANCE` | No |
+| david | `BANK_ADMIN` | `IT_SECURITY` | Yes |
+| eve | `FRAUD_ANALYST` | `RISK` | No |
 
-🔑 **Design Principle:**  
-*Authentication is external.*  
-*Authorization is enforced internally via Zero-Trust policies.*
+Passwords are stored as BCrypt hashes. After five failed password attempts, the account is locked for 15 minutes. MFA codes expire after five minutes and are limited to five attempts. The OTP is returned in `demo_otp` because this is a local simulation; a real IdP would deliver it through a separate trusted channel.
 
-## Why a Mock IdP?
+## API
 
-In real banking systems:
-1.  Identity Providers (Keycloak, Azure AD, Ping, etc.) are external systems
-2.  Application services never issue tokens themselves
-3.  Services only verify and trust signed tokens
+| Method | Endpoint | Access |
+|---|---|---|
+| `POST` | `/mock-idp/login` | Public |
+| `POST` | `/mock-idp/mfa/verify` | Public |
+| `POST` | `/mock-idp/logout` | Authenticated |
+| `GET` | `/mock-idp/admin/users` | Administrator |
+| `POST` | `/mock-idp/admin/users` | Administrator |
+| `PUT` | `/mock-idp/admin/users/{username}` | Administrator |
+| `PATCH` | `/mock-idp/admin/users/{username}/password` | Administrator |
+| `GET` | `/mock-idp/admin/sessions` | Administrator |
+| `PATCH` | `/mock-idp/admin/sessions/{sessionId}/revoke` | Administrator |
 
-For this showcase project:
-*   A real Keycloak instance would add operational overhead
-*   The focus is security architecture, not IdP operations
+Login takes JSON with `username` and `password`. MFA-enabled accounts first receive an `MFA_REQUIRED` response with a short-lived challenge and local demo OTP. Successful verification issues a signed JWT carrying role, department, authentication method, and server-side session ID (`jti`).
 
-Therefore, this module mocks Keycloak behavior while preserving:
-*   Real JWT structure
-*   Cryptographic signing
-*   Role & scope claims
-*   Token validation realism
+JWT verification checks the signature, issuer, expiration, and active session on every protected request. Logout, administrator revocation, user deactivation, role updates, and password changes revoke active sessions. Sessions and account state persist in the local H2 file database at `~/.cache/zossen/zossen.mv.db`; MFA challenges remain in memory and disappear on restart.
 
-## Responsibilities
+## Boundaries and limitations
 
-### ✅ What This Module Does
-*   Simulates OAuth2 token issuance
-*   Generates signed JWTs
-*   Provides public keys for token verification
-*   Embeds roles and scopes into claims
-*   Mimics Keycloak-style token payloads
-
-### ❌ What This Module Does NOT Do
-*   User authentication (passwords, MFA, login)
-*   Session management
-*   Token revocation
-*   User lifecycle management
-*   Policy enforcement
-
-⚠️ **Important:**  
-*This module is not part of the Zero-Trust boundary.*  
-*It represents an external trust source.*
-
-## Module Structure
-
-```
-mockidp/
-├── controller/
-│   └── MockTokenController.java
-├── jwt/
-│   ├── JwtKeyProvider.java
-│   └── JwtTokenGenerator.java
-```
-
-Each component mirrors real-world IdP responsibilities in a simplified form.
-
-## MockTokenController
-
-### Role
-`MockTokenController` simulates the OAuth2 token endpoint typically exposed by Keycloak.
-
-It allows developers to request JWT tokens for different roles and scopes, enabling realistic testing of Zero-Trust enforcement downstream.
-
-### Example Endpoint (Conceptual)
-`POST /mock-idp/token`
-
-The response structure mimics a standard OAuth2 access token response.
-
-## JwtKeyProvider
-
-### Role
-`JwtKeyProvider` manages cryptographic keys used to sign JWTs.
-
-**Responsibilities include:**
-*   Providing a signing key pair
-*   Exposing the public key (or JWK equivalent)
-*   Ensuring tokens can be verified by Resource Servers
-
-**This simulates Keycloak’s:**
-*   Realm keys
-*   JWK endpoint
-*   Key rotation concept (simplified)
-
-## JwtTokenGenerator
-
-### Role
-`JwtTokenGenerator` creates standards-compliant JWTs.
-
-**Typical claims include:**
-*   `iss` (issuer)
-*   `sub` (subject)
-*   `aud` (audience)
-*   `exp`, `iat`
-*   `roles`
-*   `scopes`
-*   `client_id`
-
-The generated tokens are intentionally compatible with:
-*   Spring Security Resource Server
-*   OAuth2 JWT decoders
-*   Zero-Trust Gateway enforcement logic
-
-## Interaction with Z-Trust Boundary
-
-```
-Mock IdP
-   │  (JWT)
-   ▼
-Spring Security (Resource Server)
-   │
-   ▼
-Z-Trust Security Gateway
-```
-
-1.  The Mock IdP issues identity
-2.  Spring Security verifies the token
-3.  Z-Trust Gateway enforces authorization and policy
-
-*This separation mirrors real banking architectures.*
-
-## Security Disclaimer
-
-🚨 **This module is strictly for demonstration and development only.**
-
-It must:
-*   Never be deployed to production
-*   Never replace a real IdP
-*   Never be trusted outside controlled environments
-
-In production, this module would be replaced by:
-*   Keycloak
-*   Azure AD
-*   Okta
-*   Ping Identity
-*   Any certified OAuth2 / OIDC provider
-
-## Architectural Value
-
-This module demonstrates:
-*   Clean separation of authentication and authorization
-*   Externalized trust model
-*   Zero-Trust readiness
-*   Replaceable security components
-*   Banking-grade security layering
-
-🏦 *This pattern is commonly used in regulated environments to allow local development without weakening architecture.*
-
-## Key Takeaway
-
-**Identity is issued externally. Trust is never implicit.**  
-The Mock IdP enables realistic Zero-Trust enforcement without operational complexity.
+- The signing key is generated in memory at startup, so previously issued tokens become invalid after a restart.
+- The OTP is visible to the demo user and is not delivered out of band.
+- The access token is a local signed JWT, not a standards-based OAuth2/OIDC flow.
+- Use only synthetic accounts and local development. Do not deploy this mock IdP as a real identity service.

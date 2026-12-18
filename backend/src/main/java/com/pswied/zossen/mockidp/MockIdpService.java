@@ -1,0 +1,275 @@
+package com.pswied.zossen.mockidp;
+
+import com.pswied.zossen.mockidp.jwt.JwtTokenGenerator;
+import com.pswied.zossen.mockidp.session.MockSession;
+import com.pswied.zossen.mockidp.session.MockSessionService;
+import com.pswied.zossen.mockidp.user.MockUser;
+import com.pswied.zossen.mockidp.user.MockUserRepository;
+import com.pswied.zossen.ztrust.audit.AuditService;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+import static com.pswied.zossen.mockidp.MockIdpDtos.*;
+
+@Service
+public class MockIdpService {
+
+    private static final int MAX_FAILED_LOGINS = 5;
+    private static final int MAX_MFA_ATTEMPTS = 5;
+    private static final long ACCESS_TOKEN_SECONDS = 3600;
+    private static final Pattern IDENTIFIER = Pattern.compile("[A-Z][A-Z0-9_]{1,63}");
+
+    private final MockUserRepository userRepository;
+    private final MockSessionService sessionService;
+    private final JwtTokenGenerator tokenGenerator;
+    private final PasswordEncoder passwordEncoder;
+    private final AuditService auditService;
+    private final SecureRandom secureRandom = new SecureRandom();
+    private final Map<String, MfaChallenge> challenges = new ConcurrentHashMap<>();
+    private final String dummyPasswordHash;
+
+    public MockIdpService(MockUserRepository userRepository, MockSessionService sessionService,
+                          JwtTokenGenerator tokenGenerator, PasswordEncoder passwordEncoder,
+                          AuditService auditService) {
+        this.userRepository = userRepository;
+        this.sessionService = sessionService;
+        this.tokenGenerator = tokenGenerator;
+        this.passwordEncoder = passwordEncoder;
+        this.auditService = auditService;
+        this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
+    }
+
+    @Transactional(noRollbackFor = ResponseStatusException.class)
+    public AuthenticationResponse login(String username, String password) {
+        requireText(username, "Username");
+        requireText(password, "Password");
+
+        MockUser user = userRepository.findById(username).orElse(null);
+        if (user == null) {
+            passwordEncoder.matches(password, dummyPasswordHash);
+            auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Invalid credentials");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
+        }
+
+        Instant now = Instant.now();
+        if (!user.isActive()) {
+            auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Inactive account login rejected");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
+        }
+        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.LOCKED, "Account is temporarily locked");
+        }
+        if (user.getLockedUntil() != null) {
+            user.setLockedUntil(null);
+            user.setFailedLoginAttempts(0);
+        }
+        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+            recordFailedLogin(user);
+            auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Password verification failed");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
+        }
+
+        user.setFailedLoginAttempts(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+        if (user.isMfaEnabled()) {
+            challenges.entrySet().removeIf(entry -> entry.getValue().expiresAt().isBefore(now));
+            String challengeId = UUID.randomUUID().toString();
+            String otp = String.format("%06d", secureRandom.nextInt(1_000_000));
+            challenges.put(challengeId, new MfaChallenge(username, otp, now.plus(5, ChronoUnit.MINUTES)));
+            auditService.logTransaction(username, "MFA_CHALLENGE", "N/A", "SUCCESS",
+                    "Password accepted; simulated MFA challenge issued");
+            return AuthenticationResponse.mfaRequired(challengeId, otp);
+        }
+
+        return issueToken(user, false);
+    }
+
+    @Transactional
+    public AuthenticationResponse verifyMfa(String challengeId, String otp) {
+        requireText(challengeId, "Challenge ID");
+        requireText(otp, "One-time code");
+        MfaChallenge challenge = challenges.get(challengeId);
+        if (challenge == null || challenge.expiresAt().isBefore(Instant.now())) {
+            challenges.remove(challengeId);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "MFA challenge is invalid or expired");
+        }
+        if (!challenge.otp().equals(otp)) {
+            int attempts = challenge.failedAttempts() + 1;
+            if (attempts >= MAX_MFA_ATTEMPTS) {
+                challenges.remove(challengeId);
+            } else {
+                challenges.put(challengeId,
+                        new MfaChallenge(challenge.username(), challenge.otp(), challenge.expiresAt(), attempts));
+            }
+            auditService.logSecurityEvent(challenge.username(), "MFA_FAILURE", "One-time code verification failed");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid one-time code");
+        }
+
+        challenges.remove(challengeId);
+        MockUser user = userRepository.findById(challenge.username())
+                .filter(MockUser::isActive)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable"));
+        return issueToken(user, true);
+    }
+
+    @Transactional
+    public void logout(String sessionId, String username) {
+        if (!sessionService.belongsTo(sessionId, username) || !sessionService.revoke(sessionId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found");
+        }
+        auditService.logTransaction(username, "LOGOUT", sessionId, "SUCCESS", "Session revoked");
+    }
+
+    @Transactional(readOnly = true)
+    public List<UserResponse> listUsers(String actor) {
+        auditService.logTransaction(actor, "USERS_VIEWED", "N/A", "SUCCESS",
+                "Administrator viewed synthetic user directory");
+        return userRepository.findAll().stream()
+                .sorted(Comparator.comparing(MockUser::getUsername))
+                .map(UserResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public UserResponse createUser(UserRequest request, String actor) {
+        requireText(request.username(), "Username");
+        validatePassword(request.password());
+        validateIdentifier(request.role(), "Role");
+        validateIdentifier(request.department(), "Department");
+        if (userRepository.existsById(request.username())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
+        }
+        MockUser user = new MockUser(request.username(), passwordEncoder.encode(request.password()),
+                request.role(), request.department(), request.mfaEnabled(), Instant.now());
+        user.setActive(request.active());
+        MockUser savedUser = userRepository.save(user);
+        auditService.logTransaction(actor, "USER_CREATED", savedUser.getUsername(), "SUCCESS",
+                "Created synthetic user with role " + savedUser.getRole());
+        return UserResponse.from(savedUser);
+    }
+
+    @Transactional
+    public UserResponse updateUser(String username, UserUpdateRequest request, String actor) {
+        validateIdentifier(request.role(), "Role");
+        validateIdentifier(request.department(), "Department");
+        MockUser user = findUser(username);
+        user.setRole(request.role());
+        user.setDepartment(request.department());
+        user.setActive(request.active());
+        user.setMfaEnabled(request.mfaEnabled());
+        revokeUserSessions(username);
+        MockUser savedUser = userRepository.save(user);
+        auditService.logTransaction(actor, "USER_UPDATED", username, "SUCCESS",
+                "Updated role, department, account status, or MFA configuration");
+        return UserResponse.from(savedUser);
+    }
+
+    @Transactional
+    public UserResponse updatePassword(String username, PasswordUpdateRequest request, String actor) {
+        validatePassword(request.password());
+        MockUser user = findUser(username);
+        user.setPasswordHash(passwordEncoder.encode(request.password()));
+        user.setFailedLoginAttempts(0);
+        user.setLockedUntil(null);
+        sessionService.findByUsername(username).stream()
+                .filter(session -> session.getRevokedAt() == null)
+                .forEach(session -> sessionService.revoke(session.getId()));
+        MockUser savedUser = userRepository.save(user);
+        auditService.logTransaction(actor, "PASSWORD_UPDATED", username, "SUCCESS",
+                "Administrator reset the user's password; sessions were revoked");
+        return UserResponse.from(savedUser);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SessionResponse> listSessions(String actor) {
+        auditService.logTransaction(actor, "SESSIONS_VIEWED", "N/A", "SUCCESS",
+                "Administrator viewed active and historical sessions");
+        return sessionService.findAll().stream()
+                .sorted(Comparator.comparing(MockSession::getCreatedAt).reversed())
+                .map(SessionResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public void revokeSession(String sessionId, String actor) {
+        if (!sessionService.revoke(sessionId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found");
+        }
+        auditService.logTransaction(actor, "SESSION_REVOKED", sessionId, "SUCCESS",
+                "Administrator revoked a user session");
+    }
+
+    private AuthenticationResponse issueToken(MockUser user, boolean mfaAuthenticated) {
+        Instant expiresAt = Instant.now().plusSeconds(ACCESS_TOKEN_SECONDS);
+        MockSession session = sessionService.create(user.getUsername(), expiresAt);
+        String role = "ROLE_" + user.getRole();
+        String token = tokenGenerator.generateToken(user.getUsername(), List.of(role),
+                user.getDepartment(), mfaAuthenticated, session);
+        auditService.logTransaction(user.getUsername(), "AUTHENTICATION_SUCCESS", session.getId(),
+                "SUCCESS", mfaAuthenticated ? "Password and simulated OTP verified" : "Password verified");
+        return AuthenticationResponse.authenticated(token, session.getId());
+    }
+
+    private void recordFailedLogin(MockUser user) {
+        int failures = user.getFailedLoginAttempts() + 1;
+        user.setFailedLoginAttempts(failures);
+        if (failures >= MAX_FAILED_LOGINS) {
+            user.setLockedUntil(Instant.now().plus(15, ChronoUnit.MINUTES));
+            revokeUserSessions(user.getUsername());
+        }
+        userRepository.save(user);
+    }
+
+    private void revokeUserSessions(String username) {
+        sessionService.findByUsername(username).stream()
+                .filter(session -> session.getRevokedAt() == null)
+                .forEach(session -> sessionService.revoke(session.getId()));
+    }
+
+    private MockUser findUser(String username) {
+        return userRepository.findById(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    private static void validatePassword(String password) {
+        requireText(password, "Password");
+        if (password.length() < 12) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 12 characters");
+        }
+    }
+
+    private static void validateIdentifier(String value, String label) {
+        requireText(value, label);
+        if (!IDENTIFIER.matcher(value).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + " must use uppercase letters, digits, or underscores");
+        }
+    }
+
+    private static void requireText(String value, String label) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " is required");
+        }
+    }
+
+    private record MfaChallenge(String username, String otp, Instant expiresAt, int failedAttempts) {
+        private MfaChallenge(String username, String otp, Instant expiresAt) {
+            this(username, otp, expiresAt, 0);
+        }
+    }
+}

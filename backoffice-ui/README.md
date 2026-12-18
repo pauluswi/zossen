@@ -42,8 +42,8 @@ This application is designed to demonstrate a clear, role-based "separation of d
 
 First, simulate the role of an operational supervisor who needs to approve a high-risk transaction.
 
-1.  Select **Supervisor** from the dropdown menu.
-2.  Click **Sign In**.
+1. Select **Bob — Supervisor / Operations** from the dropdown. All demo accounts use `DemoPass123!`.
+2. Click **Sign In**, then enter the one-time code displayed by the local mock IdP.
 
 ![Login Page](../screenshots/login_spv.png)
 ---
@@ -63,8 +63,8 @@ As the Supervisor, you are presented with a list of pending approvals.
 
 Now, switch roles to an independent auditor who needs to review all system activities.
 
-1.  Select **Auditor** from the dropdown menu on the Login page.
-2.  Click **Sign In**.
+1. Select **Charlie — Auditor / Compliance** from the Login page.
+2. Click **Sign In**. This demo account does not require MFA.
 
 ---
 ![Login Auditor](../screenshots/login_auditor.png)

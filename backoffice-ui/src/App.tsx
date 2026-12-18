@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Shield, LogOut } from 'lucide-react'
+import axios from 'axios'
 import Login from './Login'
 import Approvals from './Approvals'
 import AuditTrail from './AuditTrail'
@@ -25,7 +26,16 @@ function App() {
     addLog(`User '${username}' logged in successfully.`, 'success')
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (token) {
+      try {
+        await axios.post('/mock-idp/logout', {}, {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+      } catch (error) {
+        console.error('Logout request failed', error)
+      }
+    }
     setToken(null)
     setCurrentUser(null)
     setLogs([])
@@ -38,7 +48,7 @@ function App() {
 
   // Determine which page to show based on user role
   // In our mock setup: 'auditor' user sees Audit Trail, everyone else sees Approvals
-  const isAuditor = currentUser === 'auditor';
+  const isAuditor = currentUser === 'charlie';
 
   return (
     <div className="min-h-screen p-8 max-w-7xl mx-auto bg-gray-50">

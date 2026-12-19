@@ -93,6 +93,25 @@ The endpoint returns `ALLOW` and the authenticated certificate identity. On a fr
 
 The administrator dashboard is available in the UI when signed in as David, and is backed by `GET /security-operations/admin/dashboard` (administrator token required). Request counters represent gateway policy decisions; session, certificate, failed-authentication, and risk counts use the current local state.
 
+The dashboard's **Policies**, **Users & sessions**, and **Certificates** tabs use administrator-only endpoints:
+
+```text
+GET    /security-operations/admin/policies
+PUT    /security-operations/admin/policies/{policyName}
+POST   /security-operations/admin/policies/simulate
+GET    /security-operations/admin/policies/decisions
+GET    /mock-idp/admin/users
+POST   /mock-idp/admin/users
+PUT    /mock-idp/admin/users/{username}
+GET    /mock-idp/admin/sessions
+PATCH  /mock-idp/admin/sessions/{sessionId}/revoke
+GET    /service-identity/admin/certificates
+POST   /service-identity/admin/certificates/{serviceName}/rotate
+POST   /service-identity/admin/certificates/{serialNumber}/revoke
+```
+
+Policy configuration is held in the local runtime and resets on backend restart. Transfer MFA thresholds can be adjusted; disabling a policy fails closed. Simulations use the same policy decision engine as banking requests and are recorded in the policy decision history.
+
 Every HTTP request receives an `X-Correlation-ID` response header. A valid caller-provided ID containing up to 128 letters, digits, `.`, `_`, `:`, or `-` is preserved; otherwise the server generates one. Audit events record the request ID, and the ID participates in each event's hash.
 
 Audit records and chain verification require an auditor or administrator bearer token. They support optional filters:

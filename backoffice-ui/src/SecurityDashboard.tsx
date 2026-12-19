@@ -1,8 +1,13 @@
 import * as React from 'react';
 import axios from 'axios';
-import { Alert, Box, Button, Grid, Paper, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Grid, Paper, Stack, Tab, Tabs, Typography } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+
+const PolicyAdministration = React.lazy(() => import('./PolicyAdministration'));
+const UserAdministration = React.lazy(() => import('./UserAdministration'));
+const CertificateAdministration = React.lazy(() => import('./CertificateAdministration'));
+const AuditTrail = React.lazy(() => import('./AuditTrail'));
 
 interface DashboardMetrics {
   totalRequests: number;
@@ -35,6 +40,7 @@ export default function SecurityDashboard({ token }: SecurityDashboardProps) {
   const [metrics, setMetrics] = React.useState<DashboardMetrics | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [tab, setTab] = React.useState(0);
 
   const refresh = React.useCallback(async () => {
     setLoading(true);
@@ -66,39 +72,59 @@ export default function SecurityDashboard({ token }: SecurityDashboardProps) {
             Live identity, access, certificate, and risk indicators from the local environment.
           </Typography>
         </Box>
-        <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => void refresh()} disabled={loading}>
-          {loading ? 'Refreshing…' : 'Refresh'}
-        </Button>
+        {tab === 0 && (
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => void refresh()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </Button>
+        )}
       </Stack>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {loading && !metrics ? (
-        <Alert severity="info">Loading security metrics…</Alert>
-      ) : metrics && (
+      <Tabs value={tab} onChange={(_, selectedTab: number) => setTab(selectedTab)} sx={{ mb: 2 }}>
+        <Tab label="Overview" />
+        <Tab label="Policies" />
+        <Tab label="Users & sessions" />
+        <Tab label="Certificates" />
+        <Tab label="Audit" />
+      </Tabs>
+      {tab === 0 ? (
         <>
-          <Grid container spacing={1.5}>
-            {metricCards.map((card) => (
-              <Grid item xs={12} sm={6} md={3} key={card.key}>
-                <Paper sx={{ p: 2.2, height: '100%' }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                    <Box>
-                      <Typography variant="body2" color="text.secondary" sx={{ minHeight: 40 }}>
-                        {card.label}
-                      </Typography>
-                      <Typography variant="h4" sx={{ mt: 1, color: card.tone, fontWeight: 750 }}>
-                        {metrics[card.key]}
-                      </Typography>
-                    </Box>
-                    <ShieldOutlinedIcon sx={{ color: card.tone, opacity: 0.75 }} />
-                  </Stack>
-                </Paper>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {loading && !metrics ? (
+            <Alert severity="info">Loading security metrics…</Alert>
+          ) : metrics && (
+            <>
+              <Grid container spacing={1.5}>
+                {metricCards.map((card) => (
+                  <Grid item xs={12} sm={6} md={3} key={card.key}>
+                    <Paper sx={{ p: 2.2, height: '100%' }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                        <Box>
+                          <Typography variant="body2" color="text.secondary" sx={{ minHeight: 40 }}>
+                            {card.label}
+                          </Typography>
+                          <Typography variant="h4" sx={{ mt: 1, color: card.tone, fontWeight: 750 }}>
+                            {metrics[card.key]}
+                          </Typography>
+                        </Box>
+                        <ShieldOutlinedIcon sx={{ color: card.tone, opacity: 0.75 }} />
+                      </Stack>
+                    </Paper>
+                  </Grid>
+                ))}
               </Grid>
-            ))}
-          </Grid>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
-            Updated {new Date(metrics.generatedAt).toLocaleString()}. Request totals count gateway policy decisions.
-          </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
+                Updated {new Date(metrics.generatedAt).toLocaleString()}. Request totals count gateway policy decisions.
+              </Typography>
+            </>
+          )}
         </>
+      ) : (
+        <React.Suspense fallback={<Alert severity="info">Loading security administration…</Alert>}>
+          {tab === 1 ? <PolicyAdministration token={token} /> :
+            tab === 2 ? <UserAdministration token={token} /> :
+              tab === 3 ? <CertificateAdministration token={token} /> :
+                <AuditTrail token={token} />}
+        </React.Suspense>
       )}
     </Box>
   );

@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -140,6 +141,65 @@ class ZossenApplicationTests {
                         "$.totalRequests").isNumber())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$.activeCertificates").value(5));
+    }
+
+    @Test
+    void policyAdministration_updatesThresholdAndSimulatesFailClosedDecisions() throws Exception {
+        String adminToken = tokenGenerator.generateToken("admin", List.of("ROLE_ADMIN"));
+        String approvalPolicy = "/security-operations/admin/policies/TRANSFER_APPROVAL_POLICY";
+        mockMvc.perform(put(approvalPolicy)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"active":true,"mfaThreshold":200}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.mfaThreshold").value(200));
+
+        String simulation = """
+                {
+                  "subject":"supervisor",
+                  "roles":["ROLE_BANK_SUPERVISOR"],
+                  "scopes":["transfers:approve"],
+                  "subjectDepartment":"BRANCH",
+                  "resourceOwner":"alice",
+                  "resourceDepartment":"BRANCH",
+                  "amount":250,
+                  "risk":"LOW",
+                  "mfaAuthenticated":false
+                }
+                """;
+        mockMvc.perform(post("/security-operations/admin/policies/simulate")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(simulation))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.decision").value("STEP_UP"));
+
+        mockMvc.perform(put(approvalPolicy)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"active":false}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/security-operations/admin/policies/simulate")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(simulation))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.reason").value("POLICY_INACTIVE"));
+
+        mockMvc.perform(put(approvalPolicy)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"active":true,"mfaThreshold":10000}
+                                """))
+                .andExpect(status().isOk());
     }
 
     @Test

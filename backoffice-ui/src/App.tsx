@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Activity, BadgeCheck, Fingerprint, LogOut, ShieldCheck } from 'lucide-react'
 import axios from 'axios'
 import CssBaseline from '@mui/material/CssBaseline'
@@ -7,7 +7,8 @@ import Button from '@mui/material/Button'
 import Login from './Login'
 import Approvals from './Approvals'
 import AuditTrail from './AuditTrail'
-import SecurityDashboard from './SecurityDashboard'
+
+const SecurityDashboard = lazy(() => import('./SecurityDashboard'))
 
 interface LogEntry {
   msg: string;
@@ -63,11 +64,24 @@ const roleLabels: Record<string, string> = {
   eve: 'Fraud analyst',
 }
 
+function tokenHasAdministratorRole(token: string): boolean {
+  try {
+    const encodedClaims = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const paddedClaims = encodedClaims.padEnd(Math.ceil(encodedClaims.length / 4) * 4, '=')
+    const claims = JSON.parse(atob(paddedClaims)) as { realm_access?: { roles?: string[] } }
+    return claims.realm_access?.roles?.some((role) =>
+      role === 'ROLE_ADMIN' || role === 'ROLE_BANK_ADMIN' || role === 'BANK_ADMIN') ?? false
+  } catch {
+    return false
+  }
+}
+
 function App() {
   const [token, setToken] = useState<string | null>(null)
   const [currentUser, setCurrentUser] = useState<string | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [showSecurityDashboard, setShowSecurityDashboard] = useState(false)
+  const isAdministrator = currentUser === 'david' || (token !== null && tokenHasAdministratorRole(token))
 
   const addLog = (msg: string, type: LogEntry['type'] = 'info') => {
     setLogs(prev => [{ msg, type, time: new Date().toLocaleTimeString() }, ...prev])
@@ -76,7 +90,7 @@ function App() {
   const handleLoginSuccess = (newToken: string, username: string) => {
     setToken(newToken)
     setCurrentUser(username)
-    setShowSecurityDashboard(username === 'david')
+    setShowSecurityDashboard(username === 'david' || tokenHasAdministratorRole(newToken))
     setLogs([{ msg: `Secure session started for ${username}.`, type: 'success', time: new Date().toLocaleTimeString() }])
   }
 
@@ -109,7 +123,7 @@ function App() {
               <span className="brand-name">zossen<span> / operations</span></span>
             </a>
             <div className="topbar-right">
-              {currentUser === 'david' && (
+              {isAdministrator && (
                 <Button
                   variant={showSecurityDashboard ? 'contained' : 'outlined'}
                   size="small"
@@ -162,7 +176,9 @@ function App() {
             <div className="workspace-grid">
               <section className="primary-workspace">
                 {showSecurityDashboard ? (
-                  <SecurityDashboard token={token} />
+                  <Suspense fallback={<div>Loading security operations…</div>}>
+                    <SecurityDashboard token={token} />
+                  </Suspense>
                 ) : currentUser === 'charlie' ? (
                   <AuditTrail token={token} />
                 ) : (

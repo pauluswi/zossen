@@ -1,6 +1,7 @@
 package com.pswied.zossen.backoffice.controller;
 
 import com.pswied.zossen.backoffice.service.ApprovalService;
+import com.pswied.zossen.ztrust.security.AccessDecision;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,16 +21,19 @@ public class TransactionApprovalController {
     }
 
     @PostMapping("/approve")
-    public ResponseEntity<Map<String, String>> approveTransaction(@RequestParam String transactionId) {
+    public ResponseEntity<Map<String, Object>> approveTransaction(@RequestParam String transactionId) {
         // The controller is thin. It just passes data to the service.
         // Authentication is already handled by the Security Filter Chain.
         
-        approvalService.approveTransaction(transactionId);
+        AccessDecision decision = approvalService.approveTransaction(transactionId);
 
         return ResponseEntity.ok(Map.of(
                 "status", "SUCCESS",
                 "message", "Transaction approved and executed securely",
-                "transactionId", transactionId
+                "transactionId", transactionId,
+                "decision", decision.decision(),
+                "policy", decision.policy(),
+                "reason", decision.reason()
         ));
     }
 }

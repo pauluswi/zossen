@@ -29,6 +29,9 @@ Each component addresses a distinct Zero-Trust risk vector.
 ```
 security/
 ├── RbacEvaluator.java
+├── PolicyDecisionEngine.java
+├── PolicyRequest.java
+├── AccessDecision.java
 ├── ReplayProtection.java
 └── CorrelationIdFilter.java
 ```
@@ -58,6 +61,8 @@ Even with a valid JWT:
 
 ✅ *Authentication proves who you are*  
 🔒 *RBAC proves what you are allowed to do*
+
+`PolicyDecisionEngine` combines role permission mapping with token scopes, department, resource ownership, risk/value, and MFA authentication context for transfer approval. It returns explicit `ALLOW`, `DENY`, or `STEP_UP` decisions. The policy request's resource attributes come from a synthetic in-memory catalog; policy authoring, persistence, versioning, and simulation remain future work.
 
 ## ReplayProtection
 

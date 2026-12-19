@@ -15,6 +15,22 @@ curl -s http://localhost:8080/oauth2/jwks | jq
 
 The signing-key administration endpoint is `POST /oauth2/admin/keys/rotate` and requires a bank administrator. Public keys, including prior keys needed to verify unexpired JWTs, are exposed from JWKS.
 
+## Transaction policy decisions
+
+Transaction approvals pass through the local policy decision engine. It checks the `transfers:approve` access-token scope, role permission, transfer ownership, department, risk/value, and the token's authentication methods. The seeded transfer records are synthetic. Approving your own transfer is denied; non-admin users must match the transfer department; high-risk or at-least-€10,000 transfers require simulated MFA.
+
+Example outcomes from `POST /backoffice/approve?transactionId=...`:
+
+| Scenario | Example request identity / transfer | Response |
+|---|---|---|
+| Permitted approval | Alice / `024142000003` | `200`, `decision: ALLOW` |
+| Own-transfer approval | Alice / `025093000001` | `403`, `decision: DENY`, `reason: SEGREGATION_OF_DUTIES_VIOLATION` |
+| Department mismatch | Alice / `025101500002` | `403`, `decision: DENY`, `reason: DEPARTMENT_MISMATCH` |
+| High-value transfer without MFA | Alice / `023113000006` | `428`, `decision: STEP_UP`, `reason: MFA_REQUIRED` |
+| Missing access scope | Teller token without `transfers:approve` | `403`, `decision: DENY`, `reason: SCOPE_NOT_GRANTED` |
+
+Decision responses include the subject, resource, reason, and policy name. Each decision is written to the audit stream before execution or rejection. An `ALLOW` permits the mock approval service to run; `STEP_UP` requires a new MFA-authenticated session before retrying.
+
 ## Legacy direct login
 
 Charlie (auditor) authenticates with a password and immediately receives a token:

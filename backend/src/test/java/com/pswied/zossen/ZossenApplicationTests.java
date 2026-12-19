@@ -63,12 +63,15 @@ class ZossenApplicationTests {
 
     @Test
     void approveTransaction_withSupervisorRole_shouldSucceed() throws Exception {
-        String token = tokenGenerator.generateToken("supervisor", List.of("ROLE_SUPERVISOR"));
+        String token = tokenFor("supervisor", List.of("ROLE_BANK_SUPERVISOR"),
+                "OPERATIONS", false, "openid profile email transfers:approve");
 
         mockMvc.perform(post("/backoffice/approve")
-                        .param("transactionId", "025093000002")
+                        .param("transactionId", "025101500002")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.decision").value("ALLOW"));
     }
 
     @Test
@@ -136,9 +139,72 @@ class ZossenApplicationTests {
                 .andReturn().getResponse().getContentAsString();
         String token = objectMapper.readTree(tokenResponse).get("access_token").asText();
         mockMvc.perform(post("/backoffice/approve")
-                        .param("transactionId", "025093000006")
+                        .param("transactionId", "025101500002")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void policyEngine_deniesSelfApprovalWithExplainableDecision() throws Exception {
+        String token = tokenFor("alice", List.of("ROLE_BANK_TELLER"),
+                "BRANCH", false, "openid profile email transfers:approve");
+
+        mockMvc.perform(post("/backoffice/approve")
+                        .param("transactionId", "025093000001")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.decision").value("DENY"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.reason").value("SEGREGATION_OF_DUTIES_VIOLATION"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.policy").value("TRANSFER_APPROVAL_POLICY"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.resource").value("/backoffice/transfers/025093000001/approve"));
+    }
+
+    @Test
+    void policyEngine_requiresStepUpForHighValueTransferAndAllowsMfa() throws Exception {
+        String tellerToken = tokenFor("alice", List.of("ROLE_BANK_TELLER"),
+                "BRANCH", false, "openid profile email transfers:approve");
+        mockMvc.perform(post("/backoffice/approve")
+                        .param("transactionId", "023113000006")
+                        .header("Authorization", "Bearer " + tellerToken))
+                .andExpect(status().isPreconditionRequired())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.decision").value("STEP_UP"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.reason").value("MFA_REQUIRED"));
+
+        String adminToken = tokenFor("david", List.of("ROLE_BANK_ADMIN"),
+                "IT_SECURITY", true, "openid profile email transfers:approve");
+        mockMvc.perform(post("/backoffice/approve")
+                        .param("transactionId", "023113000006")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.decision").value("ALLOW"));
+    }
+
+    @Test
+    void policyEngine_checksDepartmentAndRequestedScope() throws Exception {
+        String wrongDepartmentToken = tokenFor("alice", List.of("ROLE_BANK_TELLER"),
+                "BRANCH", false, "openid profile email transfers:approve");
+        mockMvc.perform(post("/backoffice/approve")
+                        .param("transactionId", "025101500002")
+                        .header("Authorization", "Bearer " + wrongDepartmentToken))
+                .andExpect(status().isForbidden())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.reason").value("DEPARTMENT_MISMATCH"));
+
+        String missingScopeToken = tokenFor("alice", List.of("ROLE_BANK_TELLER"),
+                "BRANCH", false, "openid profile email");
+        mockMvc.perform(post("/backoffice/approve")
+                        .param("transactionId", "024142000003")
+                        .header("Authorization", "Bearer " + missingScopeToken))
+                .andExpect(status().isForbidden())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.reason").value("SCOPE_NOT_GRANTED"));
     }
 
     @Test
@@ -272,7 +338,7 @@ class ZossenApplicationTests {
                 MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
         String auth = mockMvc.perform(post("/oauth2/authorize")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(authorizationRequest("charlie", "openid email", challenge)))
+                        .content(authorizationRequest("charlie", "openid email transfers:approve", challenge)))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$.status").value("AUTHORIZED"))
@@ -289,7 +355,7 @@ class ZossenApplicationTests {
                         .content(tokenRequest("authorization_code", code, verifier, null)))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                        "$.scope").value("openid email"))
+                        "$.scope").value("openid email transfers:approve"))
                 .andReturn().getResponse().getContentAsString();
         SignedJWT idToken = SignedJWT.parse(objectMapper.readTree(tokenResponse).get("id_token").asText());
         org.junit.jupiter.api.Assertions.assertEquals("test-nonce",
@@ -464,5 +530,11 @@ class ZossenApplicationTests {
                 .setHeaderParam("kid", key.keyId())
                 .signWith(key.privateKey(), SignatureAlgorithm.RS256)
                 .compact();
+    }
+
+    private String tokenFor(String username, List<String> roles, String department,
+                            boolean mfaAuthenticated, String scope) {
+        MockSession session = sessionService.create(username, Instant.now().plusSeconds(900));
+        return tokenGenerator.generateToken(username, roles, department, mfaAuthenticated, session, scope);
     }
 }

@@ -45,7 +45,7 @@ To run tests separately:
 ~/.cache/zossen/apache-maven-3.9.12/bin/mvn test
 ```
 
-The UI is available at `http://localhost:5173`. Demo password: `DemoPass123!`. Bob (supervisor) and David (admin) require a simulated OTP, which is shown in the UI for the local demo. Sign-in uses a local OAuth2/OIDC authorization-code flow with PKCE S256. The backend exposes discovery at `http://localhost:8080/.well-known/openid-configuration`, JWKS at `http://localhost:8080/oauth2/jwks`, its OpenAPI document at `http://localhost:8080/v3/api-docs`, and a health check at `http://localhost:8080/actuator/health`.
+The UI is available at `http://localhost:5173`. Demo password: `DemoPass123!`. Bob (supervisor) and David (admin) require a simulated OTP, which is shown in the UI for the local demo. Sign-in uses a local OAuth2/OIDC authorization-code flow with PKCE S256. Transaction approvals are evaluated by a local RBAC/ABAC policy engine; self-approval and department mismatches are denied, while high-risk or high-value transfers require MFA. The backend exposes discovery at `http://localhost:8080/.well-known/openid-configuration`, JWKS at `http://localhost:8080/oauth2/jwks`, its OpenAPI document at `http://localhost:8080/v3/api-docs`, and a health check at `http://localhost:8080/actuator/health`.
 
 ---
 

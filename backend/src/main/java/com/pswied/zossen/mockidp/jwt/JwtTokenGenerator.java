@@ -30,7 +30,8 @@ public class JwtTokenGenerator {
 
     public String generateToken(String username, List<String> roles, String department,
                                 boolean mfaAuthenticated, MockSession session) {
-        return generateToken(username, roles, department, mfaAuthenticated, session, "openid profile email");
+        return generateToken(username, roles, department, mfaAuthenticated, session,
+                "openid profile email transfers:approve");
     }
 
     public String generateToken(String username, List<String> roles, String department,

@@ -201,11 +201,29 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
       );
       onLog(`✅ Transaction ${transactionId} approved.`, 'success');
       return true;
-    } catch (err: any) {
-      if (err.response && err.response.status === 403) {
-        onLog(`⛔ Access Denied for ${transactionId}. Missing Role.`, 'error');
+    } catch (error: unknown) {
+      if (axios.isAxiosError(error)) {
+        const status = error.response?.status;
+        const decision = error.response?.data?.decision;
+        const reason = error.response?.data?.reason;
+        if (decision === 'STEP_UP' || status === 428) {
+          onLog(`Additional MFA is required to approve ${transactionId}. Sign in with an MFA-enabled identity.`, 'warning');
+        } else if (decision === 'DENY') {
+          const reasonLabel = reason === 'SEGREGATION_OF_DUTIES_VIOLATION'
+            ? 'Self-approval is not permitted'
+            : reason === 'DEPARTMENT_MISMATCH'
+              ? 'Your department does not match this transfer'
+              : reason === 'SCOPE_NOT_GRANTED'
+                ? 'Your token is missing the transfer approval permission'
+                : reason === 'RESOURCE_NOT_FOUND'
+                  ? 'Transfer was not found in the mock catalog'
+                  : 'Your role is not permitted to approve transfers';
+          onLog(`${reasonLabel} for ${transactionId} [${reason ?? 'POLICY_DENIED'}].`, 'error');
+        } else {
+          onLog(`Approval request failed for ${transactionId} (HTTP ${status ?? 'unknown'}).`, 'error');
+        }
       } else {
-        onLog(`❌ Error approving ${transactionId}: ${err.message}`, 'error');
+        onLog(`Approval request failed for ${transactionId}.`, 'error');
       }
       return false;
     }

@@ -1,6 +1,7 @@
 package com.pswied.zossen.backoffice.service;
 
 import com.pswied.zossen.ztrust.gateway.ZTrustSecurityGateway;
+import com.pswied.zossen.ztrust.security.AccessDecision;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -20,7 +21,7 @@ public class ApprovalService {
         this.zTrustGateway = zTrustGateway;
     }
 
-    public void approveTransaction(String transactionId) {
+    public AccessDecision approveTransaction(String transactionId) {
         logger.info("Business validation started for transaction: {}", transactionId);
 
         // 1. Business Validation (Simulated)
@@ -30,8 +31,9 @@ public class ApprovalService {
 
         // 2. Delegate to Z-Trust for Security Enforcement & Execution
         // We do not check roles here. We trust the Gateway to do it.
-        zTrustGateway.approveTransaction(transactionId);
+        AccessDecision decision = zTrustGateway.approveTransaction(transactionId);
         
         logger.info("Business validation completed for transaction: {}", transactionId);
+        return decision;
     }
 }

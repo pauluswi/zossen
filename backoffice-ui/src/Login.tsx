@@ -68,7 +68,8 @@ export default function Login({ onLoginSuccess }: LoginProps) {
           otp
         });
         if (!codeVerifier || !authState || !response.data.code || response.data.state !== authState) {
-          throw new Error('Authorization code flow could not be completed.');
+          setError('Authorization code flow could not be completed.');
+          return;
         }
         setChallengeId(null);
         setDemoOtp(null);
@@ -86,7 +87,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
           response_type: 'code',
           client_id: 'zossen-ui',
           redirect_uri: `${window.location.origin}/auth/callback`,
-          scope: 'openid profile email',
+          scope: 'openid profile email transfers:approve',
           state,
           nonce: randomValue(),
           code_challenge: challenge,
@@ -101,7 +102,12 @@ export default function Login({ onLoginSuccess }: LoginProps) {
           setDemoOtp(response.data.demo_otp);
         } else {
           if (response.data.state !== state) {
-            throw new Error('Authorization state validation failed.');
+            setError('Authorization state validation failed.');
+            return;
+          }
+          if (!response.data.code) {
+            setError('The identity provider did not return an authorization code.');
+            return;
           }
           await exchangeCode(response.data.code, verifier);
         }
@@ -110,7 +116,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
       console.error('Login failed');
       setError(axios.isAxiosError(err)
         ? err.response?.data?.detail || 'Authentication failed. Check your credentials and try again.'
-        : err instanceof Error ? err.message : 'Authentication failed.');
+        : 'Authentication failed.');
     } finally {
       setLoading(false);
     }

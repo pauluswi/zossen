@@ -19,7 +19,8 @@ The gateway is responsible for **security enforcement**, not business logic.
 ### ✅ What the Gateway Does
 *   Enforces Zero-Trust principles
 *   Validates security context extracted from JWT
-*   Applies RBAC and scope-based authorization
+*   Applies RBAC, token-scope, and transfer-attribute authorization through the local policy decision engine
+*   Returns explainable `ALLOW`, `DENY`, and `STEP_UP` decisions
 *   Performs replay attack protection
 *   Establishes correlation IDs
 *   Initializes audit context before execution
@@ -125,6 +126,12 @@ In a production setup, this gateway could be:
 *   Enforced via service mesh (mTLS + authorization)
 
 The current design preserves this path without refactoring.
+
+## Current Transaction Approval Policy
+
+Approvals use `TRANSFER_APPROVAL_POLICY`. It requires the `transfers:approve` scope and a role with that permission. Non-admin approvers cannot approve their own transfer and must belong to the transfer's department. Transfers marked high-risk or valued at €10,000 or more require `otp` in the JWT authentication-method claim; otherwise the gateway returns `STEP_UP` with HTTP `428`. Denials return an explainable JSON decision and are audited before the request stops.
+
+Transfer ownership, department, amount, and risk are supplied by the local synthetic transfer catalog. This catalog and policy are a showcase implementation, not configurable production policy management.
 
 ## Key Takeaway
 

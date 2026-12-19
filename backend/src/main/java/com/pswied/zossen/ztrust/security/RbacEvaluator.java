@@ -9,13 +9,15 @@ import java.util.Set;
 public class RbacEvaluator {
 
     private static final Map<String, Set<String>> ROLE_PERMISSIONS = Map.of(
-            "ROLE_BANK_TELLER", Set.of("transfers:approve"),
-            "ROLE_BANK_SUPERVISOR", Set.of("transfers:approve"),
-            "ROLE_BANK_ADMIN", Set.of("transfers:approve", "audit:read", "users:manage"),
-            "ROLE_ADMIN", Set.of("transfers:approve", "audit:read", "users:manage"),
-            "ROLE_SUPERVISOR", Set.of("transfers:approve"),
-            "ROLE_BANK_AUDITOR", Set.of("audit:read"),
-            "ROLE_FRAUD_ANALYST", Set.of("audit:read")
+            "ROLE_BANK_TELLER", Set.of("accounts:read", "transfers:read", "transfers:create", "transfers:approve"),
+            "ROLE_BANK_SUPERVISOR", Set.of("accounts:read", "transfers:read", "transfers:approve"),
+            "ROLE_BANK_ADMIN", Set.of("accounts:read", "transfers:read", "transfers:create",
+                    "transfers:approve", "audit:read", "users:manage"),
+            "ROLE_ADMIN", Set.of("accounts:read", "transfers:read", "transfers:create",
+                    "transfers:approve", "audit:read", "users:manage"),
+            "ROLE_SUPERVISOR", Set.of("accounts:read", "transfers:read", "transfers:approve"),
+            "ROLE_BANK_AUDITOR", Set.of("accounts:read", "transfers:read", "audit:read"),
+            "ROLE_FRAUD_ANALYST", Set.of("accounts:read", "transfers:read", "audit:read")
     );
 
     public boolean hasPermission(Set<String> roles, String permission) {

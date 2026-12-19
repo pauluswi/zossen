@@ -31,6 +31,38 @@ Example outcomes from `POST /backoffice/approve?transactionId=...`:
 
 Decision responses include the subject, resource, reason, and policy name. Each decision is written to the audit stream before execution or rejection. An `ALLOW` permits the mock approval service to run; `STEP_UP` requires a new MFA-authenticated session before retrying.
 
+## Mock banking APIs
+
+The banking API uses synthetic accounts and in-memory transfer state. Account balances and transfers reset when the backend restarts. Protected endpoints require the corresponding access-token scope and RBAC permission; resource reads and actions are further checked against owner, department, and transfer policy.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/accounts` | List accounts owned by the authenticated user |
+| `GET` | `/api/accounts/{accountId}` | Read an account (owner only) |
+| `GET` | `/api/transfers` | List pending transfers owned by the user or visible to their department |
+| `POST` | `/api/transfers` | Create a transfer from an owned account |
+| `GET` | `/api/transfers/{transferId}` | Read a transfer subject to policy |
+| `POST` | `/api/transfers/{transferId}/approve` | Approve a pending transfer |
+| `POST` | `/api/transfers/{transferId}/reject` | Reject a pending transfer with a reason |
+
+Alice's mock account can be used to create a transfer:
+
+```sh
+TOKEN=$(curl -fsS -X POST http://localhost:8080/mock-idp/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"alice","password":"DemoPass123!"}' | jq -r .access_token)
+
+curl -fsS http://localhost:8080/api/accounts \
+  -H "Authorization: Bearer $TOKEN" | jq
+
+curl -i -X POST http://localhost:8080/api/transfers \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"sourceAccountId":"ACC-ALICE-001","destinationAccountId":"ACC-BOB-001","amount":125.50,"description":"Demo transfer"}'
+```
+
+Use the returned transfer `id` to read, approve, or reject it. Approving a newly created account-to-account transfer moves the amount between synthetic balances; the seeded showcase transfers have no linked accounts and therefore do not change balances. Rejection requires a JSON body such as `{"reason":"Supporting documentation is missing"}` and does not change balances. The Approvals screen uses these API endpoints rather than browser-only mock state.
+
 ## Legacy direct login
 
 Charlie (auditor) authenticates with a password and immediately receives a token:

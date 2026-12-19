@@ -38,26 +38,35 @@ import { alpha } from '@mui/material/styles';
 import { visuallyHidden } from '@mui/utils';
 import axios from 'axios';
 
-// Mock Data (In a real app, this would come from GET /backoffice/approvals)
 interface Approval extends Data {
   makerComment: string;
 }
 
-const MOCK_APPROVALS: Approval[] = [
-  { id: 1, ref: '025093000001', type: 'ADJUSTMENT', amount: 150.00, createdBy: 'user_ops_01', date: '2026-01-25 09:30:00', makerComment: 'Manual adjustment for failed ATM withdrawal.' },
-  { id: 2, ref: '025101500002', type: 'REFUND', amount: 500.00, createdBy: 'user_ops_02', date: '2026-01-25 10:15:22', makerComment: 'Customer complaint ref: C-123. Double charge.' },
-  { id: 3, ref: '024142000003', type: 'FEE_OVERRIDE', amount: 25.00, createdBy: 'user_ops_01', date: '2026-01-24 14:20:10', makerComment: 'Waiving monthly fee for VIP customer.' },
-  { id: 4, ref: '024164500004', type: 'RECON_WRITE_OFF', amount: 1200.00, createdBy: 'user_ops_03', date: '2026-01-24 16:45:05', makerComment: 'Unrecoverable amount from reconciliation mismatch.' },
-  { id: 5, ref: '023080000005', type: 'REVERSAL', amount: 100.00, createdBy: 'user_ops_02', date: '2026-01-23 08:00:00', makerComment: 'Incorrect transaction posted.' },
-  { id: 6, ref: '023113000006', type: 'LIMIT_OVERRIDE', amount: 50000.00, createdBy: 'user_ops_01', date: '2026-01-23 11:30:45', makerComment: 'Urgent corporate transfer, one-time limit increase.' },
-  { id: 7, ref: '022180000007', type: 'ADJUSTMENT', amount: 200.00, createdBy: 'user_ops_03', date: '2026-01-22 18:00:12', makerComment: 'System error correction.' },
-  { id: 8, ref: '022191500008', type: 'REFUND', amount: 5000.00, createdBy: 'user_ops_01', date: '2026-01-22 19:15:00', makerComment: 'Product return refund.' },
-];
+interface TransferResponse {
+  id: string;
+  type: string;
+  amount: number;
+  createdBy: string;
+  createdAt: string;
+  description: string;
+}
+
+function toApproval(transfer: TransferResponse): Approval {
+  return {
+    id: transfer.id,
+    ref: transfer.id,
+    type: transfer.type,
+    amount: transfer.amount,
+    createdBy: transfer.createdBy,
+    date: new Date(transfer.createdAt).toLocaleString(),
+    makerComment: transfer.description,
+  };
+}
 
 // Sorting Types
 type Order = 'asc' | 'desc';
 interface Data {
-  id: number;
+  id: string;
   ref: string;
   type: string;
   amount: number;
@@ -107,8 +116,36 @@ interface ApprovalsProps {
 }
 
 export default function Approvals({ token, onLog }: ApprovalsProps) {
-  const [approvals, setApprovals] = React.useState(MOCK_APPROVALS);
-  const [selected, setSelected] = React.useState<readonly number[]>([]);
+  const [approvals, setApprovals] = React.useState<Approval[]>([]);
+  const [selected, setSelected] = React.useState<readonly string[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState(false);
+  const onLogRef = React.useRef(onLog);
+
+  React.useEffect(() => {
+    onLogRef.current = onLog;
+  }, [onLog]);
+
+  React.useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError(false);
+    axios.get<TransferResponse[]>('/api/transfers', {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(({ data }) => {
+      if (active) {
+        setApprovals(data.map(toApproval));
+      }
+    }).catch(() => {
+      if (active) {
+        setLoadError(true);
+        onLogRef.current('Could not load pending transfers from the banking API.', 'error');
+      }
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [token]);
 
   const [rejectDialogOpen, setRejectDialogOpen] = React.useState(false);
   const [rejectReason, setRejectReason] = React.useState('');
@@ -162,9 +199,9 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
     setSelected([]);
   };
 
-  const handleCheckboxClick = (_event: React.MouseEvent<unknown>, id: number) => {
+  const handleCheckboxClick = (_event: React.MouseEvent<unknown>, id: string) => {
     const selectedIndex = selected.indexOf(id);
-    let newSelected: readonly number[] = [];
+    let newSelected: readonly string[] = [];
 
     if (selectedIndex === -1) {
       newSelected = newSelected.concat(selected, id);
@@ -186,15 +223,15 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
       setDrawerOpen(true);
   };
 
-  const isSelected = (id: number) => selected.indexOf(id) !== -1;
+  const isSelected = (id: string) => selected.indexOf(id) !== -1;
 
   // --- API Actions ---
 
-  const callApproveApi = async (transactionId: string, _type: string) => {
+  const callApproveApi = async (transactionId: string) => {
     try {
       onLog(`Approving transaction ${transactionId}...`, 'info');
       await axios.post(
-        `/backoffice/approve?transactionId=${transactionId}`,
+        `/api/transfers/${encodeURIComponent(transactionId)}/approve`,
         {},
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -233,7 +270,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
     let successCount = 0;
 
     for (const item of itemsToApprove) {
-      const success = await callApproveApi(item.ref, item.type);
+      const success = await callApproveApi(item.id);
       if (success) {
         successCount++;
         // Remove from list locally on success
@@ -253,8 +290,8 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
     setSelected([]);
   };
 
-  const handleSingleApprove = async (id: number, ref: string, type: string) => {
-    const success = await callApproveApi(ref, type);
+  const handleSingleApprove = async (id: string, ref: string) => {
+    const success = await callApproveApi(id);
     if (success) {
       setApprovals(prev => prev.filter(item => item.id !== id));
       setSnackbarMessage(`Transaction ${ref} approved successfully.`);
@@ -267,25 +304,32 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
     }
   };
 
-  // --- Reject Logic (Mock only for now) ---
-
   const handleBulkRejectOpen = () => {
     setRejectDialogOpen(true);
   };
 
-  const handleBulkReject = () => {
-    // In a real app, we would call a reject API here
-    onLog(`Rejecting ${selected.length} transactions (Mock Action)`, 'warning');
-    setApprovals(approvals.filter(item => !selected.includes(item.id)));
-    setSnackbarMessage(`${selected.length} transactions rejected.`);
-    setSnackbarSeverity('success');
+  const handleBulkReject = async () => {
+    let successCount = 0;
+    for (const id of selected) {
+      try {
+        await axios.post(`/api/transfers/${encodeURIComponent(id)}/reject`, { reason: rejectReason.trim() }, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        successCount++;
+        setApprovals((current) => current.filter((item) => item.id !== id));
+      } catch {
+        onLog(`Could not reject transfer ${id}.`, 'error');
+      }
+    }
+    setSnackbarMessage(`${successCount} of ${selected.length} transfers rejected.`);
+    setSnackbarSeverity(successCount > 0 ? 'success' : 'error');
     setSnackbarOpen(true);
     setRejectDialogOpen(false);
     setRejectReason('');
     setSelected([]);
   };
 
-  const handleSingleRejectOpen = (id: number) => {
+  const handleSingleRejectOpen = (id: string) => {
       setSelected([id]);
       setRejectDialogOpen(true);
   };
@@ -394,6 +438,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                     <MenuItem value="RECON_WRITE_OFF">Recon Write Off</MenuItem>
                     <MenuItem value="FEE_OVERRIDE">Fee Override</MenuItem>
                     <MenuItem value="LIMIT_OVERRIDE">Limit Override</MenuItem>
+                    <MenuItem value="TRANSFER">Transfer</MenuItem>
                 </Select>
                 </FormControl>
             </Grid>
@@ -448,7 +493,11 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
         </Toolbar>
       )}
 
-      {paginatedApprovals.length === 0 ? (
+      {loading ? (
+          <Alert severity="info">Loading pending transfers…</Alert>
+      ) : loadError ? (
+          <Alert severity="error">Pending transfers could not be loaded. Check your session and try signing in again.</Alert>
+      ) : paginatedApprovals.length === 0 ? (
           <Alert severity="info">No pending approvals found matching criteria.</Alert>
       ) : (
         <Paper>
@@ -524,7 +573,7 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
                                             aria-label={`Approve ${row.ref}`}
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              handleSingleApprove(row.id, row.ref, row.type);
+                                              handleSingleApprove(row.id, row.ref);
                                             }}
                                         >
                                             <CheckCircleIcon />

@@ -8,6 +8,8 @@ import java.math.BigDecimal;
 public class PolicyDecisionEngine {
 
     public static final String TRANSFER_APPROVAL_POLICY = "TRANSFER_APPROVAL_POLICY";
+    public static final String TRANSFER_REJECTION_POLICY = "TRANSFER_REJECTION_POLICY";
+    public static final String BANKING_API_POLICY = "BANKING_API_POLICY";
     private static final BigDecimal MFA_THRESHOLD = new BigDecimal("10000.00");
 
     private final RbacEvaluator rbacEvaluator;
@@ -17,36 +19,72 @@ public class PolicyDecisionEngine {
     }
 
     public AccessDecision evaluateTransferApproval(PolicyRequest request) {
+        return evaluateTransferDecision(request, TRANSFER_APPROVAL_POLICY);
+    }
+
+    public AccessDecision evaluateTransferRejection(PolicyRequest request) {
+        return evaluateTransferDecision(request, TRANSFER_REJECTION_POLICY);
+    }
+
+    public AccessDecision evaluatePermission(String subject, java.util.Set<String> roles,
+                                             java.util.Set<String> scopes, String permission,
+                                             String resource, String resourceOwner, String resourceDepartment,
+                                             String subjectDepartment, boolean ownerOnly) {
+        if (!scopes.contains(permission)) {
+            return new AccessDecision(AccessDecision.Outcome.DENY, subject, resource,
+                    "SCOPE_NOT_GRANTED", BANKING_API_POLICY);
+        }
+        if (!rbacEvaluator.hasPermission(roles, permission)) {
+            return new AccessDecision(AccessDecision.Outcome.DENY, subject, resource,
+                    "ROLE_NOT_PERMITTED", BANKING_API_POLICY);
+        }
+        boolean administrator = rbacEvaluator.isAdministrator(roles);
+        if (resourceOwner != null && !subject.equals(resourceOwner)) {
+            if (ownerOnly) {
+                return new AccessDecision(AccessDecision.Outcome.DENY, subject, resource,
+                        "RESOURCE_OWNER_MISMATCH", BANKING_API_POLICY);
+            }
+            if (!administrator && !java.util.Objects.equals(subjectDepartment, resourceDepartment)) {
+                return new AccessDecision(AccessDecision.Outcome.DENY, subject, resource,
+                        "DEPARTMENT_MISMATCH", BANKING_API_POLICY);
+            }
+        }
+        return new AccessDecision(AccessDecision.Outcome.ALLOW, subject, resource,
+                "POLICY_MATCH", BANKING_API_POLICY);
+    }
+
+    private AccessDecision evaluateTransferDecision(PolicyRequest request, String policy) {
         if (!request.scopes().contains("transfers:approve")) {
-            return decision(request, AccessDecision.Outcome.DENY, "SCOPE_NOT_GRANTED");
+            return decision(request, AccessDecision.Outcome.DENY, "SCOPE_NOT_GRANTED", policy);
         }
         if (!rbacEvaluator.hasPermission(request.roles(), "transfers:approve")) {
-            return decision(request, AccessDecision.Outcome.DENY, "ROLE_NOT_PERMITTED");
+            return decision(request, AccessDecision.Outcome.DENY, "ROLE_NOT_PERMITTED", policy);
         }
         if (request.resourceOwner() == null) {
-            return decision(request, AccessDecision.Outcome.DENY, "RESOURCE_NOT_FOUND");
+            return decision(request, AccessDecision.Outcome.DENY, "RESOURCE_NOT_FOUND", policy);
         }
 
         boolean administrator = rbacEvaluator.isAdministrator(request.roles());
         if (!administrator && request.subject().equals(request.resourceOwner())) {
             return decision(request, AccessDecision.Outcome.DENY,
-                    "SEGREGATION_OF_DUTIES_VIOLATION");
+                    "SEGREGATION_OF_DUTIES_VIOLATION", policy);
         }
-        if (!administrator && !request.subjectDepartment().equals(request.resourceDepartment())) {
-            return decision(request, AccessDecision.Outcome.DENY, "DEPARTMENT_MISMATCH");
+        if (!administrator && !java.util.Objects.equals(request.subjectDepartment(), request.resourceDepartment())) {
+            return decision(request, AccessDecision.Outcome.DENY, "DEPARTMENT_MISMATCH", policy);
         }
         if (requiresMfa(request) && !request.authenticationMethods().contains("otp")) {
-            return decision(request, AccessDecision.Outcome.STEP_UP, "MFA_REQUIRED");
+            return decision(request, AccessDecision.Outcome.STEP_UP, "MFA_REQUIRED", policy);
         }
-        return decision(request, AccessDecision.Outcome.ALLOW, "POLICY_MATCH");
+        return decision(request, AccessDecision.Outcome.ALLOW, "POLICY_MATCH", policy);
     }
 
     private static boolean requiresMfa(PolicyRequest request) {
         return "HIGH".equals(request.risk()) || request.amount().compareTo(MFA_THRESHOLD) >= 0;
     }
 
-    private static AccessDecision decision(PolicyRequest request, AccessDecision.Outcome outcome, String reason) {
+    private static AccessDecision decision(PolicyRequest request, AccessDecision.Outcome outcome,
+                                           String reason, String policy) {
         return new AccessDecision(outcome, request.subject(), request.resource(), reason,
-                TRANSFER_APPROVAL_POLICY);
+                policy);
     }
 }

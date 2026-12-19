@@ -207,6 +207,103 @@ class ZossenApplicationTests {
     }
 
     @Test
+    void bankingApi_listsOnlyOwnedAccountsAndProtectsAccountDetails() throws Exception {
+        String aliceToken = bankingToken("alice", List.of("ROLE_BANK_TELLER"), "BRANCH", false);
+        mockMvc.perform(get("/api/accounts")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$[0].owner").value("alice"));
+
+        mockMvc.perform(get("/api/accounts/ACC-ALICE-001")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.currency").value("EUR"));
+
+        String charlieToken = bankingToken("charlie", List.of("ROLE_BANK_AUDITOR"), "COMPLIANCE", false);
+        mockMvc.perform(get("/api/accounts/ACC-ALICE-001")
+                        .header("Authorization", "Bearer " + charlieToken))
+                .andExpect(status().isForbidden())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.reason").value("RESOURCE_OWNER_MISMATCH"));
+    }
+
+    @Test
+    void bankingApi_createsTransferAndApprovalUpdatesStatusAndBalances() throws Exception {
+        String aliceToken = bankingToken("alice", List.of("ROLE_BANK_TELLER"), "BRANCH", false);
+        String created = mockMvc.perform(post("/api/transfers")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sourceAccountId":"ACC-ALICE-001",
+                                  "destinationAccountId":"ACC-BOB-001",
+                                  "amount":125.50,
+                                  "description":"Synthetic test transfer"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString();
+        String transferId = objectMapper.readTree(created).get("id").asText();
+
+        mockMvc.perform(get("/api/transfers/" + transferId)
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk());
+
+        String supervisorToken = bankingToken("branch-supervisor",
+                List.of("ROLE_BANK_SUPERVISOR"), "BRANCH", false);
+        mockMvc.perform(post("/api/transfers/" + transferId + "/approve")
+                        .header("Authorization", "Bearer " + supervisorToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.status").value("APPROVED"));
+
+        mockMvc.perform(get("/api/accounts/ACC-ALICE-001")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.balance").value(24874.5));
+
+        mockMvc.perform(post("/api/transfers/" + transferId + "/approve")
+                        .header("Authorization", "Bearer " + supervisorToken))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void bankingApi_rejectsTransferAndRequiresReason() throws Exception {
+        String aliceToken = bankingToken("alice", List.of("ROLE_BANK_TELLER"), "BRANCH", false);
+        String created = mockMvc.perform(post("/api/transfers")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sourceAccountId":"ACC-ALICE-001",
+                                  "destinationAccountId":"ACC-BOB-001",
+                                  "amount":50,
+                                  "description":"Transfer to reject"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String transferId = objectMapper.readTree(created).get("id").asText();
+        String supervisorToken = bankingToken("branch-supervisor",
+                List.of("ROLE_BANK_SUPERVISOR"), "BRANCH", false);
+
+        mockMvc.perform(post("/api/transfers/" + transferId + "/reject")
+                        .header("Authorization", "Bearer " + supervisorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"reason":"Supporting documentation is missing"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.status").value("REJECTED"));
+    }
+
+    @Test
     void repeatedInvalidPasswords_lockAccount() throws Exception {
         for (int attempt = 0; attempt < 5; attempt++) {
             mockMvc.perform(post("/mock-idp/login")
@@ -535,5 +632,10 @@ class ZossenApplicationTests {
                             boolean mfaAuthenticated, String scope) {
         MockSession session = sessionService.create(username, Instant.now().plusSeconds(900));
         return tokenGenerator.generateToken(username, roles, department, mfaAuthenticated, session, scope);
+    }
+
+    private String bankingToken(String username, List<String> roles, String department, boolean mfaAuthenticated) {
+        return tokenFor(username, roles, department, mfaAuthenticated,
+                "openid profile email accounts:read transfers:read transfers:create transfers:approve");
     }
 }

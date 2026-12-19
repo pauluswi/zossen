@@ -80,7 +80,8 @@ public class OidcService {
                 Map.entry("id_token_signing_alg_values_supported", List.of("RS256")),
                 Map.entry("token_endpoint_auth_methods_supported", List.of("none")),
                 Map.entry("code_challenge_methods_supported", List.of("S256")),
-                Map.entry("scopes_supported", List.of("openid", "profile", "email", "transfers:approve"))
+                Map.entry("scopes_supported", List.of("openid", "profile", "email", "accounts:read",
+                        "transfers:read", "transfers:create", "transfers:approve"))
         );
     }
 
@@ -292,7 +293,8 @@ public class OidcService {
         }
         List<String> scopes = List.of(request.scope().trim().split("\\s+"));
         if (!scopes.contains("openid") ||
-                !Set.of("openid", "profile", "email", "transfers:approve").containsAll(scopes)) {
+                !Set.of("openid", "profile", "email", "accounts:read", "transfers:read",
+                        "transfers:create", "transfers:approve").containsAll(scopes)) {
             throw badRequest("Unsupported authorization scope");
         }
         require(request.state(), "state");

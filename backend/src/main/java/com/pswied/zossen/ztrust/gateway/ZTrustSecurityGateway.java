@@ -7,21 +7,17 @@ import com.pswied.zossen.ztrust.security.PolicyDecisionException;
 import com.pswied.zossen.ztrust.security.PolicyRequest;
 import com.pswied.zossen.ztrust.transaction.MockTransferCatalog;
 import com.pswied.zossen.ztrust.transaction.SecureTransactionService;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/**
- * The Policy Enforcement Point (PEP).
- * All high-risk requests MUST pass through this gateway.
- * It enforces Zero-Trust principles: Verify Explicitly, Least Privilege.
- */
 @Component
 public class ZTrustSecurityGateway {
 
@@ -38,40 +34,111 @@ public class ZTrustSecurityGateway {
         this.transferCatalog = transferCatalog;
     }
 
+    public AccessDecision authorizeBankingCollection(String permission, String resource) {
+        return authorizePermission(permission, resource, null, null, false);
+    }
+
+    public AccessDecision authorizeAccountRead(String owner, String department, String accountId) {
+        return authorizePermission("accounts:read", "/api/accounts/" + accountId,
+                owner, department, true);
+    }
+
+    public AccessDecision authorizeTransferCreation(String sourceOwner, String sourceDepartment) {
+        return authorizePermission("transfers:create", "/api/transfers",
+                sourceOwner, sourceDepartment, true);
+    }
+
+    public AccessDecision authorizeTransferRead(String owner, String department, String transferId) {
+        return authorizePermission("transfers:read", "/api/transfers/" + transferId,
+                owner, department, false);
+    }
+
     public AccessDecision approveTransaction(String transactionId) {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        String actor = auth.getName();
-        Jwt jwt = (Jwt) auth.getPrincipal();
-        Set<String> roles = auth.getAuthorities().stream()
-                .map(Object::toString)
-                .collect(Collectors.toUnmodifiableSet());
-        Set<String> scopes = Arrays.stream(jwt.getClaimAsString("scope").split("\\s+"))
-                .collect(Collectors.toUnmodifiableSet());
-        Collection<String> amr = jwt.getClaimAsStringList("amr");
-        Set<String> authenticationMethods = amr == null
-                ? Set.of()
-                : Set.copyOf(amr);
-        MockTransferCatalog.TransferResource transfer = transferCatalog.findById(transactionId).orElse(null);
-        PolicyRequest request = new PolicyRequest(
-                actor,
-                roles,
-                scopes,
-                authenticationMethods,
-                jwt.getClaimAsString("department"),
-                "/backoffice/transfers/" + transactionId + "/approve",
-                transfer == null ? null : transfer.owner(),
-                transfer == null ? null : transfer.department(),
-                transfer == null ? java.math.BigDecimal.ZERO : transfer.amount(),
-                transfer == null ? null : transfer.risk());
+        return approveTransaction(transactionId, "/backoffice/transfers/" + transactionId + "/approve");
+    }
+
+    public AccessDecision approveApiTransfer(String transactionId) {
+        return approveTransaction(transactionId, "/api/transfers/" + transactionId + "/approve");
+    }
+
+    public AccessDecision rejectTransaction(String transactionId) {
+        PolicyRequest request = transferPolicyRequest(transactionId,
+                "/api/transfers/" + transactionId + "/reject");
+        AccessDecision decision = policyDecisionEngine.evaluateTransferRejection(request);
+        recordDecision(decision);
+        if (decision.decision() != AccessDecision.Outcome.ALLOW) {
+            throw new PolicyDecisionException(decision);
+        }
+        auditService.logTransaction(request.subject(), "ATTEMPT_REJECTION", transactionId, "PENDING",
+                "Policy checks passed");
+        return decision;
+    }
+
+    private AccessDecision approveTransaction(String transactionId, String resource) {
+        PolicyRequest request = transferPolicyRequest(transactionId, resource);
         AccessDecision decision = policyDecisionEngine.evaluateTransferApproval(request);
-        auditService.logTransaction(actor, "ACCESS_DECISION", decision.resource(),
-                decision.decision().name(), "policy=" + decision.policy() + "; reason=" + decision.reason());
+        recordDecision(decision);
         if (decision.decision() != AccessDecision.Outcome.ALLOW) {
             throw new PolicyDecisionException(decision);
         }
 
-        auditService.logTransaction(actor, "ATTEMPT_APPROVAL", transactionId, "PENDING", "Policy checks passed");
-        transactionService.executeApproval(transactionId, actor);
+        auditService.logTransaction(request.subject(), "ATTEMPT_APPROVAL", transactionId,
+                "PENDING", "Policy checks passed");
+        transactionService.executeApproval(transactionId, request.subject());
         return decision;
+    }
+
+    private AccessDecision authorizePermission(String permission, String resource, String owner,
+                                               String resourceDepartment, boolean ownerOnly) {
+        RequestIdentity identity = currentIdentity();
+        AccessDecision decision = policyDecisionEngine.evaluatePermission(identity.subject(), identity.roles(),
+                identity.scopes(), permission, resource, owner, resourceDepartment,
+                identity.department(), ownerOnly);
+        recordDecision(decision);
+        if (decision.decision() != AccessDecision.Outcome.ALLOW) {
+            throw new PolicyDecisionException(decision);
+        }
+        return decision;
+    }
+
+    private PolicyRequest transferPolicyRequest(String transferId, String resource) {
+        RequestIdentity identity = currentIdentity();
+        MockTransferCatalog.TransferResource transfer = transferCatalog.findById(transferId).orElse(null);
+        Collection<String> amr = identity.jwt().getClaimAsStringList("amr");
+        Set<String> authenticationMethods = amr == null ? Set.of() : Set.copyOf(amr);
+        return new PolicyRequest(
+                identity.subject(),
+                identity.roles(),
+                identity.scopes(),
+                authenticationMethods,
+                identity.department(),
+                resource,
+                transfer == null ? null : transfer.owner(),
+                transfer == null ? null : transfer.department(),
+                transfer == null ? BigDecimal.ZERO : transfer.amount(),
+                transfer == null ? null : transfer.risk());
+    }
+
+    private RequestIdentity currentIdentity() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        Jwt jwt = (Jwt) authentication.getPrincipal();
+        String scope = jwt.getClaimAsString("scope");
+        Set<String> scopes = scope == null || scope.isBlank()
+                ? Set.of()
+                : Arrays.stream(scope.split("\\s+")).collect(Collectors.toUnmodifiableSet());
+        Set<String> roles = authentication.getAuthorities().stream()
+                .map(Object::toString)
+                .collect(Collectors.toUnmodifiableSet());
+        return new RequestIdentity(authentication.getName(), roles, scopes,
+                jwt.getClaimAsString("department"), jwt);
+    }
+
+    private void recordDecision(AccessDecision decision) {
+        auditService.logTransaction(decision.subject(), "ACCESS_DECISION", decision.resource(),
+                decision.decision().name(), "policy=" + decision.policy() + "; reason=" + decision.reason());
+    }
+
+    private record RequestIdentity(String subject, Set<String> roles, Set<String> scopes,
+                                   String department, Jwt jwt) {
     }
 }

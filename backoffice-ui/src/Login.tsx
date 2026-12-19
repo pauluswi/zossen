@@ -87,7 +87,7 @@ export default function Login({ onLoginSuccess }: LoginProps) {
           response_type: 'code',
           client_id: 'zossen-ui',
           redirect_uri: `${window.location.origin}/auth/callback`,
-          scope: 'openid profile email transfers:approve',
+          scope: 'openid profile email accounts:read transfers:read transfers:create transfers:approve',
           state,
           nonce: randomValue(),
           code_challenge: challenge,

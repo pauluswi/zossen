@@ -76,7 +76,7 @@ public class MockIdpService {
             user.setLockedUntil(null);
             user.setFailedLoginAttempts(0);
         }
-        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+        if (!passwordMatches(password, user)) {
             recordFailedLogin(user);
             auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Password verification failed");
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
@@ -92,6 +92,33 @@ public class MockIdpService {
             return AuthenticationResponse.mfaRequired(challenge.challengeId(), challenge.otp());
         }
 
+        return issueToken(user, false);
+    }
+
+    public boolean verifyCredentialsForSimulation(String username, String password) {
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            return false;
+        }
+        MockUser user = userRepository.findById(username).orElse(null);
+        if (user == null) {
+            passwordEncoder.matches(password, dummyPasswordHash);
+            return false;
+        }
+        Instant now = Instant.now();
+        return user.isActive() && (user.getLockedUntil() == null || !user.getLockedUntil().isAfter(now)) &&
+                passwordMatches(password, user);
+    }
+
+    public AuthenticationResponse simulateLogin(String username, String password) {
+        if (!verifyCredentialsForSimulation(username, password)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Simulation credentials were rejected");
+        }
+        MockUser user = userRepository.findById(username).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Simulation identity is unavailable"));
+        if (user.isMfaEnabled()) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED,
+                    "This simulation identity requires MFA");
+        }
         return issueToken(user, false);
     }
 
@@ -127,7 +154,7 @@ public class MockIdpService {
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
             throw new ResponseStatusException(HttpStatus.LOCKED, "Account is temporarily locked");
         }
-        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+        if (!passwordMatches(password, user)) {
             recordFailedLogin(user);
             auditService.logSecurityEvent(username, "AUTHENTICATION_FAILURE", "Authorization password verification failed");
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials or account unavailable");
@@ -297,6 +324,10 @@ public class MockIdpService {
             revokeUserSessions(user.getUsername());
         }
         userRepository.save(user);
+    }
+
+    private boolean passwordMatches(String password, MockUser user) {
+        return passwordEncoder.matches(password, user.getPasswordHash());
     }
 
     private void revokeUserSessions(String username) {

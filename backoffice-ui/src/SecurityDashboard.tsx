@@ -8,6 +8,7 @@ const PolicyAdministration = React.lazy(() => import('./PolicyAdministration'));
 const UserAdministration = React.lazy(() => import('./UserAdministration'));
 const CertificateAdministration = React.lazy(() => import('./CertificateAdministration'));
 const AuditTrail = React.lazy(() => import('./AuditTrail'));
+const SecuritySimulationLab = React.lazy(() => import('./SecuritySimulationLab'));
 
 interface DashboardMetrics {
   totalRequests: number;
@@ -85,6 +86,7 @@ export default function SecurityDashboard({ token }: SecurityDashboardProps) {
         <Tab label="Users & sessions" />
         <Tab label="Certificates" />
         <Tab label="Audit" />
+        <Tab label="Simulation lab" />
       </Tabs>
       {tab === 0 ? (
         <>
@@ -123,7 +125,8 @@ export default function SecurityDashboard({ token }: SecurityDashboardProps) {
           {tab === 1 ? <PolicyAdministration token={token} /> :
             tab === 2 ? <UserAdministration token={token} /> :
               tab === 3 ? <CertificateAdministration token={token} /> :
-                <AuditTrail token={token} />}
+                tab === 4 ? <AuditTrail token={token} /> :
+                  <SecuritySimulationLab token={token} />}
         </React.Suspense>
       )}
     </Box>

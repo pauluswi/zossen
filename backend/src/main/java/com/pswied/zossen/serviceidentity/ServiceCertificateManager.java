@@ -24,6 +24,8 @@ import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -37,6 +39,7 @@ public class ServiceCertificateManager {
 
     private static final String CA_ALIAS = "zossen-local-ca";
     private static final String SERVER_IDENTITY = "zossen-mtls-gateway";
+    private static final String SIMULATION_IDENTITY = "security-lab-service";
     private static final Set<String> SERVICE_IDENTITIES =
             Set.of("payment-service", "account-service", "fraud-service", "audit-service");
 
@@ -171,6 +174,59 @@ public class ServiceCertificateManager {
         return context;
     }
 
+    public SimulationTlsClient createSimulationTlsClient(String scenario) throws Exception {
+        if ("mtls-trusted-certificate".equals(scenario)) {
+            return new SimulationTlsClient(clientSslContext("payment-service"), null, null);
+        }
+
+        Path simulationDirectory = Files.createTempDirectory(directory, "simulation-");
+        Path keyStore = simulationDirectory.resolve("client.p12");
+        String serialNumber = null;
+        try {
+            if ("mtls-unknown-ca".equals(scenario)) {
+                runKeytool(
+                        "-genkeypair", "-alias", "unknown-ca-client",
+                        "-keyalg", "RSA", "-keysize", "2048",
+                        "-dname", "CN=unknown-service",
+                        "-ext", "KU=digitalSignature,keyEncipherment",
+                        "-ext", "EKU=clientAuth",
+                        "-validity", "365",
+                        "-storetype", "PKCS12", "-keystore", keyStore.toString(),
+                        "-storepass:env", "ZOSSEN_KEYSTORE_PASSWORD",
+                        "-keypass:env", "ZOSSEN_KEYSTORE_PASSWORD", "-noprompt");
+            } else {
+                boolean expired = "mtls-expired-certificate".equals(scenario);
+                boolean identityMismatch = "mtls-identity-mismatch".equals(scenario);
+                boolean revoked = "mtls-revoked-certificate".equals(scenario);
+                if (!expired && !identityMismatch && !revoked) {
+                    throw new IllegalArgumentException("Unknown service identity simulation");
+                }
+                String startDate = expired
+                        ? LocalDateTime.now().minusDays(3)
+                                .format(DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss"))
+                        : null;
+                CertificateRecord record = generateCertificate(SIMULATION_IDENTITY,
+                        expired ? 1 : 365, false, keyStore,
+                        identityMismatch ? "different-service" : SIMULATION_IDENTITY, startDate);
+                serialNumber = record.serialNumber();
+                if (revoked) {
+                    record = record.withStatus("REVOKED", "Revoked by security simulation");
+                }
+                certificates.put(serialNumber, record);
+            }
+
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(keyManagers(keyStore), trustManagers(), null);
+            return new SimulationTlsClient(context, serialNumber, simulationDirectory);
+        } catch (Exception exception) {
+            if (serialNumber != null) {
+                certificates.remove(serialNumber);
+            }
+            deleteSimulationDirectory(simulationDirectory);
+            throw exception;
+        }
+    }
+
     public String certificateAuthorityPem() throws IOException {
         return Files.readString(directory.resolve("ca.pem"), StandardCharsets.US_ASCII);
     }
@@ -179,7 +235,8 @@ public class ServiceCertificateManager {
         certificate.checkValidity();
         String serial = certificate.getSerialNumber().toString(16).toUpperCase(Locale.ROOT);
         CertificateRecord record = certificates.get(serial);
-        if (record == null || !SERVICE_IDENTITIES.contains(record.serviceName())) {
+        if (record == null || !(SERVICE_IDENTITIES.contains(record.serviceName()) ||
+                SIMULATION_IDENTITY.equals(record.serviceName()))) {
             throw new CertificateException("Client certificate is not registered to a known service identity");
         }
         if (!"ACTIVE".equals(withCurrentStatus(record).status())) {
@@ -249,6 +306,25 @@ public class ServiceCertificateManager {
                 .max()
                 .orElse(0) + 1;
         Path keyStore = directory.resolve(serviceName + "-" + generation + ".p12");
+        return generateCertificate(serviceName, generation, validityDays, serverCertificate,
+                keyStore, serviceName, null);
+    }
+
+    private CertificateRecord generateCertificate(String serviceName, int validityDays,
+                                                  boolean serverCertificate, Path keyStore,
+                                                  String commonName, String startDate) throws Exception {
+        int generation = certificates.values().stream()
+                .filter(record -> record.serviceName().equals(serviceName))
+                .mapToInt(CertificateRecord::generation)
+                .max()
+                .orElse(0) + 1;
+        return generateCertificate(serviceName, generation, validityDays, serverCertificate,
+                keyStore, commonName, startDate);
+    }
+
+    private CertificateRecord generateCertificate(String serviceName, int generation, int validityDays,
+                                                  boolean serverCertificate, Path keyStore,
+                                                  String commonName, String startDate) throws Exception {
         Path workDirectory = Files.createTempDirectory(directory, "certificate-");
         Path requestFile = workDirectory.resolve("request.csr");
         Path signedCertificate = workDirectory.resolve("signed.cer");
@@ -256,7 +332,7 @@ public class ServiceCertificateManager {
             List<String> generateArgs = new ArrayList<>(List.of(
                     "-genkeypair", "-alias", serviceName,
                     "-keyalg", "RSA", "-keysize", "2048",
-                    "-dname", "CN=" + serviceName,
+                    "-dname", "CN=" + commonName,
                     "-validity", Integer.toString(validityDays),
                     "-storetype", "PKCS12", "-keystore", keyStore.toString(),
                     "-storepass:env", "ZOSSEN_KEYSTORE_PASSWORD",
@@ -285,6 +361,10 @@ public class ServiceCertificateManager {
                     "-validity", Integer.toString(validityDays),
                     "-ext", "KU=digitalSignature,keyEncipherment",
                     "-ext", serverCertificate ? "EKU=serverAuth" : "EKU=clientAuth"));
+            if (startDate != null) {
+                signArgs.add("-startdate");
+                signArgs.add(startDate);
+            }
             if (serverCertificate) {
                 signArgs.add("-ext");
                 signArgs.add("SAN=dns:localhost,ip:127.0.0.1");
@@ -311,6 +391,18 @@ public class ServiceCertificateManager {
             Files.deleteIfExists(signedCertificate);
             Files.deleteIfExists(workDirectory);
         }
+    }
+
+    private void deleteSimulationDirectory(Path simulationDirectory) throws IOException {
+        if (simulationDirectory == null) {
+            return;
+        }
+        try (var files = Files.list(simulationDirectory)) {
+            for (Path file : files.toList()) {
+                Files.deleteIfExists(file);
+            }
+        }
+        Files.deleteIfExists(simulationDirectory);
     }
 
     private TrustManager[] trustManagers() throws Exception {
@@ -454,6 +546,30 @@ public class ServiceCertificateManager {
         public CertificateRecord withStatus(String updatedStatus, String updatedReason) {
             return new CertificateRecord(serviceName, serialNumber, generation, issuedAt,
                     expiresAt, updatedStatus, updatedReason, keyStorePath);
+        }
+    }
+
+    public final class SimulationTlsClient implements AutoCloseable {
+        private final SSLContext sslContext;
+        private final String serialNumber;
+        private final Path simulationDirectory;
+
+        private SimulationTlsClient(SSLContext sslContext, String serialNumber, Path simulationDirectory) {
+            this.sslContext = sslContext;
+            this.serialNumber = serialNumber;
+            this.simulationDirectory = simulationDirectory;
+        }
+
+        public SSLContext sslContext() {
+            return sslContext;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (serialNumber != null) {
+                certificates.remove(serialNumber);
+            }
+            deleteSimulationDirectory(simulationDirectory);
         }
     }
 

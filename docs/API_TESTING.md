@@ -112,6 +112,30 @@ POST   /service-identity/admin/certificates/{serialNumber}/revoke
 
 Policy configuration is held in the local runtime and resets on backend restart. Transfer MFA thresholds can be adjusted; disabling a policy fails closed. Simulations use the same policy decision engine as banking requests and are recorded in the policy decision history.
 
+The **Simulation lab** tab is backed by administrator-only fixed local scenarios:
+
+```text
+GET  /security-operations/admin/simulations
+POST /security-operations/admin/simulations/{scenarioId}/run
+```
+
+The catalog covers successful and rejected credentials; valid, expired, tampered, revoked,
+wrong-issuer, and wrong-audience JWTs; approval allow, deny, and MFA step-up decisions; and trusted,
+unknown-CA, expired, revoked, and identity-mismatched client certificates. Simulations invoke the
+local credential verifier, JWT decoder, policy engine, or loopback mTLS listener; they do not accept
+arbitrary URLs or contact external systems. Invalid-credential runs do not increment lockout
+counters. Authentication and token scenarios use the seeded `simulation-user` identity; certificate
+scenarios use temporary local keystores which are removed after the handshake.
+
+Each run reports the selected identity and operation, authentication and authorization outcomes,
+policy and final decisions, HTTP/TLS result, explanation, audit-event ID, and correlation ID. For
+example:
+
+```sh
+curl -s -X POST http://localhost:8080/security-operations/admin/simulations/token-expired/run \
+  -H "Authorization: Bearer $TOKEN" | jq
+```
+
 Every HTTP request receives an `X-Correlation-ID` response header. A valid caller-provided ID containing up to 128 letters, digits, `.`, `_`, `:`, or `-` is preserved; otherwise the server generates one. Audit events record the request ID, and the ID participates in each event's hash.
 
 Audit records and chain verification require an auditor or administrator bearer token. They support optional filters:

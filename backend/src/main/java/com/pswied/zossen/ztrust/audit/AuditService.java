@@ -45,16 +45,16 @@ public class AuditService {
         createAndStoreEvent("supervisor", "LOGIN", "N/A", "SUCCESS", "User authenticated successfully");
     }
 
-    public void logTransaction(String actor, String action, String resourceId, String result, String details) {
-        createAndStoreEvent(actor, action, resourceId, result, details);
+    public AuditEvent logTransaction(String actor, String action, String resourceId, String result, String details) {
+        return createAndStoreEvent(actor, action, resourceId, result, details);
     }
 
-    public void logSecurityEvent(String actor, String eventType, String details) {
-        createAndStoreEvent(actor, eventType, "N/A", "FAILURE", details);
+    public AuditEvent logSecurityEvent(String actor, String eventType, String details) {
+        return createAndStoreEvent(actor, eventType, "N/A", "FAILURE", details);
     }
 
-    private synchronized void createAndStoreEvent(String actor, String action, String resourceId,
-                                                  String result, String details) {
+    private synchronized AuditEvent createAndStoreEvent(String actor, String action, String resourceId,
+                                                        String result, String details) {
         RiskLevel risk = riskClassifier.classify(action, result);
         String id = UUID.randomUUID().toString();
         Instant now = Instant.now();
@@ -73,6 +73,7 @@ public class AuditService {
         // Log to console/file as well
         logger.info("AUDIT_EVENT | id={} | time={} | risk={} | actor={} | action={} | hash={}",
                 id, now, risk, actor, action, signature);
+        return event;
     }
 
     private String calculateHash(AuditEvent event) {

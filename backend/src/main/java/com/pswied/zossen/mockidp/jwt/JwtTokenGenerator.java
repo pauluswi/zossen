@@ -56,6 +56,30 @@ public class JwtTokenGenerator {
                 .compact();
     }
 
+    public String generateSimulationToken(MockSession session, String scenario) {
+        long issuedAt = System.currentTimeMillis();
+        long expiresAt = "token-expired".equals(scenario) ? issuedAt - 60_000 : issuedAt + 900_000;
+        var claims = Jwts.builder()
+                .setSubject(session.getUsername())
+                .setIssuer("token-invalid-issuer".equals(scenario)
+                        ? "https://invalid-issuer.local" : "http://localhost:8080")
+                .setAudience("token-invalid-audience".equals(scenario)
+                        ? "invalid-audience" : "zossen-api")
+                .setIssuedAt(new Date(issuedAt))
+                .setExpiration(new Date(expiresAt))
+                .setId(session.getId())
+                .addClaims(Map.of(
+                        "realm_access", Map.of("roles", List.of("ROLE_BANK_TELLER")),
+                        "scope", "openid profile accounts:read",
+                        "department", "BRANCH",
+                        "amr", List.of("pwd")
+                ));
+        JwtKeyProvider.PrivateKeyWithId signingKey = keyProvider.getActiveSigningKey();
+        return claims.setHeaderParam("kid", signingKey.keyId())
+                .signWith(signingKey.privateKey(), SignatureAlgorithm.RS256)
+                .compact();
+    }
+
     public String generateIdToken(String username, String clientId, String nonce, String department,
                                   List<String> roles, boolean mfaAuthenticated, long issuedAtMillis,
                                   String scope) {

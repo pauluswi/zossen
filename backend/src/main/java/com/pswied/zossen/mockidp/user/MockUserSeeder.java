@@ -19,7 +19,8 @@ public class MockUserSeeder {
                     demoUser(passwordEncoder, "bob", "BANK_SUPERVISOR", "OPERATIONS", true),
                     demoUser(passwordEncoder, "charlie", "BANK_AUDITOR", "COMPLIANCE", false),
                     demoUser(passwordEncoder, "david", "BANK_ADMIN", "IT_SECURITY", true),
-                    demoUser(passwordEncoder, "eve", "FRAUD_ANALYST", "RISK", false)
+                    demoUser(passwordEncoder, "eve", "FRAUD_ANALYST", "RISK", false),
+                    demoUser(passwordEncoder, "simulation-user", "BANK_TELLER", "BRANCH", false)
             );
             for (MockUser user : demoUsers) {
                 if (!users.existsById(user.getUsername())) {

@@ -786,6 +786,94 @@ class ZossenApplicationTests {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void securitySimulation_runsAuthenticationTokenAndPolicyScenariosWithAuditCorrelation() throws Exception {
+        String adminToken = tokenGenerator.generateToken("simulation-admin", List.of("ROLE_ADMIN"));
+        mockMvc.perform(get("/security-operations/admin/simulations"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/security-operations/admin/simulations")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.length()").value(18));
+
+        mockMvc.perform(post("/security-operations/admin/simulations/auth-valid-login/run")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .header("X-Correlation-ID", "simulation-auth-correlation"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.finalResult").value("ALLOW"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.auditEventId").isNotEmpty())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.correlationId").value("simulation-auth-correlation"));
+
+        mockMvc.perform(post("/security-operations/admin/simulations/auth-invalid-password/run")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.authenticationOutcome").value("REJECTED"));
+
+        mockMvc.perform(post("/security-operations/admin/simulations/token-valid/run")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.finalResult").value("ALLOW"));
+
+        for (String scenario : List.of("token-expired", "token-tampered", "token-revoked",
+                "token-invalid-issuer", "token-invalid-audience")) {
+            mockMvc.perform(post("/security-operations/admin/simulations/" + scenario + "/run")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                            "$.finalResult").value("DENY"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                            "$.transportOutcome").value("HTTP 401"));
+        }
+
+        mockMvc.perform(post("/security-operations/admin/simulations/authz-valid-role-scope/run")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.policyOutcome").value("ALLOW"));
+        mockMvc.perform(post("/security-operations/admin/simulations/authz-high-risk-mfa/run")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.policyOutcome").value("STEP_UP"));
+        for (String scenario : List.of("authz-missing-permission", "authz-department-mismatch",
+                "authz-self-approval")) {
+            mockMvc.perform(post("/security-operations/admin/simulations/" + scenario + "/run")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                            "$.policyOutcome").value("DENY"));
+        }
+    }
+
+    @Test
+    void securitySimulation_executesRealLocalMtlsScenarios() throws Exception {
+        String adminToken = tokenGenerator.generateToken("simulation-admin-mtls", List.of("ROLE_ADMIN"));
+        mockMvc.perform(post("/security-operations/admin/simulations/mtls-trusted-certificate/run")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.finalResult").value("ALLOW"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.transportOutcome").value("HTTP 200"));
+
+        for (String scenario : List.of("mtls-unknown-ca", "mtls-expired-certificate",
+                "mtls-revoked-certificate", "mtls-identity-mismatch")) {
+            mockMvc.perform(post("/security-operations/admin/simulations/" + scenario + "/run")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                            "$.finalResult").value("DENY"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                            "$.transportOutcome").value("TLS REJECTED"));
+        }
+    }
+
     private String authorizationRequest(String username, String scope, String challenge) throws Exception {
         return objectMapper.writeValueAsString(Map.of(
                 "response_type", "code",

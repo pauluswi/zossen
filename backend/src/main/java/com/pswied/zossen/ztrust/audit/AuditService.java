@@ -2,6 +2,7 @@ package com.pswied.zossen.ztrust.audit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -52,12 +53,14 @@ public class AuditService {
         createAndStoreEvent(actor, eventType, "N/A", "FAILURE", details);
     }
 
-    private void createAndStoreEvent(String actor, String action, String resourceId, String result, String details) {
+    private synchronized void createAndStoreEvent(String actor, String action, String resourceId,
+                                                  String result, String details) {
         RiskLevel risk = riskClassifier.classify(action, result);
         String id = UUID.randomUUID().toString();
         Instant now = Instant.now();
 
-        AuditEvent event = new AuditEvent(id, now, actor, action, resourceId, result, details, risk, lastHash);
+        AuditEvent event = new AuditEvent(id, now, actor, action, resourceId, result, details,
+                MDC.get("correlationId"), risk, lastHash);
         
         // Calculate Hash: SHA256(id + timestamp + actor + action + result + prevHash)
         String signature = calculateHash(event);
@@ -74,8 +77,9 @@ public class AuditService {
 
     private String calculateHash(AuditEvent event) {
         try {
-            String data = event.getId() + event.getTimestamp().toString() + event.getActor() + 
-                          event.getAction() + event.getResult() + event.getPreviousHash();
+            String data = event.getId() + event.getTimestamp().toString() + event.getActor() +
+                          event.getAction() + event.getResult() +
+                          java.util.Objects.toString(event.getCorrelationId(), "") + event.getPreviousHash();
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] encodedhash = digest.digest(data.getBytes(StandardCharsets.UTF_8));
             return bytesToHex(encodedhash);
@@ -96,7 +100,7 @@ public class AuditService {
         return hexString.toString();
     }
 
-    public List<AuditEvent> getAuditLogs() {
+    public synchronized List<AuditEvent> getAuditLogs() {
         return new ArrayList<>(eventStore); // Return copy
     }
 
@@ -104,7 +108,7 @@ public class AuditService {
      * Verifies the integrity of the entire audit chain.
      * @return true if the chain is valid, false otherwise.
      */
-    public boolean verifyChain() {
+    public synchronized boolean verifyChain() {
         String previousHash = GENESIS_HASH;
         for (AuditEvent event : eventStore) {
             // Check if the previous hash matches the one stored in the current event

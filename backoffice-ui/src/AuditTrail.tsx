@@ -35,6 +35,7 @@ export interface AuditLogEntry {
   resourceId: string;
   result: string;
   details: string;
+  correlationId: string | null;
   riskLevel: string;
   hash: string;
   previousHash: string;
@@ -45,19 +46,25 @@ type Order = 'asc' | 'desc';
 
 // Comparator Functions
 function descendingComparator<T>(a: T, b: T, orderBy: keyof T) {
-  if (b[orderBy] < a[orderBy]) {
+  const left = a[orderBy];
+  const right = b[orderBy];
+  if (left == null || right == null) {
+    if (left == null && right == null) return 0;
+    return left == null ? 1 : -1;
+  }
+  if (right < left) {
     return -1;
   }
-  if (b[orderBy] > a[orderBy]) {
+  if (right > left) {
     return 1;
   }
   return 0;
 }
 
-function getComparator<Key extends keyof any>(
+function getComparator(
   order: Order,
-  orderBy: Key,
-): (a: { [key in Key]: number | string }, b: { [key in Key]: number | string }) => number {
+  orderBy: keyof AuditLogEntry,
+): (a: AuditLogEntry, b: AuditLogEntry) => number {
   return order === 'desc'
     ? (a, b) => descendingComparator(a, b, orderBy)
     : (a, b) => -descendingComparator(a, b, orderBy);
@@ -75,6 +82,7 @@ const headCells: readonly HeadCell[] = [
   { id: 'actor', label: 'Actor' },
   { id: 'action', label: 'Action' },
   { id: 'resourceId', label: 'Resource ID' },
+  { id: 'correlationId', label: 'Correlation ID' },
   { id: 'result', label: 'Result' },
   { id: 'hash', label: 'Hash (SHA-256)' },
 ];
@@ -85,10 +93,14 @@ interface AuditTrailProps {
 
 export default function AuditTrail({ token }: AuditTrailProps) {
   const [logs, setLogs] = React.useState<AuditLogEntry[]>([]);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [verifying, setVerifying] = React.useState(false);
+  const [verification, setVerification] = React.useState<{ status: string; message: string } | null>(null);
 
   // Filters
   const [actor, setActor] = React.useState('');
+  const [correlationId, setCorrelationId] = React.useState('');
   const [riskLevel, setRiskLevel] = React.useState('ALL');
 
   // Pagination & Sorting
@@ -101,29 +113,50 @@ export default function AuditTrail({ token }: AuditTrailProps) {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [selectedLog, setSelectedLog] = React.useState<AuditLogEntry | null>(null);
 
-  const fetchLogs = async () => {
+  const fetchLogs = React.useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      // Fetch from the real backend endpoint with Authorization
-      const response = await axios.get('/ztrust/audit/logs', {
+      const response = await axios.get<AuditLogEntry[]>('/ztrust/audit/logs', {
         headers: { Authorization: `Bearer ${token}` }
       });
       setLogs(response.data);
-    } catch (error) {
-      console.error("Failed to fetch audit logs", error);
+    } catch (error: unknown) {
+      setLoadError(axios.isAxiosError(error)
+        ? `Audit records could not be loaded (HTTP ${error.response?.status ?? 'unknown'}).`
+        : 'Audit records could not be loaded.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
-  // Fetch on mount
   React.useEffect(() => {
-    fetchLogs();
-  }, []);
+    void fetchLogs();
+  }, [fetchLogs]);
+
+  const verifyChain = async () => {
+    setVerifying(true);
+    setVerification(null);
+    try {
+      const response = await axios.get<{ status: string; message: string }>('/ztrust/audit/verify', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setVerification(response.data);
+    } catch (error: unknown) {
+      const response = axios.isAxiosError(error) ? error.response : undefined;
+      setVerification({
+        status: response?.data?.status ?? 'VERIFICATION_FAILED',
+        message: response?.data?.message ?? 'Audit-chain verification could not be completed.',
+      });
+    } finally {
+      setVerifying(false);
+    }
+  };
 
   // Filter Logic
   const filteredLogs = logs.filter((log) => {
     if (actor && !log.actor.includes(actor)) return false;
+    if (correlationId && !log.correlationId?.includes(correlationId)) return false;
     if (riskLevel !== 'ALL' && log.riskLevel !== riskLevel) return false;
     return true;
   });
@@ -161,19 +194,23 @@ export default function AuditTrail({ token }: AuditTrailProps) {
 
   return (
     <Box sx={{ width: '100%' }}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
-        <Typography variant="h5" component="h2" color="primary">
-          Audit Trail
-        </Typography>
-        <Button
-          variant="outlined"
-          startIcon={<RefreshIcon />}
-          onClick={fetchLogs}
-          disabled={loading}
-        >
-          {loading ? 'Refreshing...' : 'Refresh Logs'}
-        </Button>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} mb={2}>
+        <Typography variant="h5" component="h2" color="primary">Audit Trail</Typography>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={verifyChain} disabled={verifying}>
+            {verifying ? 'Verifying…' : 'Verify hash chain'}
+          </Button>
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => void fetchLogs()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh Logs'}
+          </Button>
+        </Stack>
       </Stack>
+
+      {verification && (
+        <Alert severity={verification.status === 'INTEGRITY_VERIFIED' ? 'success' : 'error'} sx={{ mb: 2 }}>
+          {verification.message}
+        </Alert>
+      )}
 
       {/* Filters */}
       <Paper sx={{ p: 2, mb: 2 }}>
@@ -185,6 +222,17 @@ export default function AuditTrail({ token }: AuditTrailProps) {
                 value={actor}
                 onChange={(e) => {
                     setActor(e.target.value);
+                    setPage(0);
+                }}
+                />
+            </Grid>
+            <Grid item xs={12} md={4}>
+                <TextField
+                label="Correlation ID"
+                fullWidth
+                value={correlationId}
+                onChange={(e) => {
+                    setCorrelationId(e.target.value);
                     setPage(0);
                 }}
                 />
@@ -210,8 +258,12 @@ export default function AuditTrail({ token }: AuditTrailProps) {
         </Grid>
       </Paper>
 
-      {logs.length === 0 ? (
+      {loadError ? (
+          <Alert severity="error">{loadError}</Alert>
+      ) : logs.length === 0 ? (
           <Alert severity="info">No audit records found. Waiting for system events...</Alert>
+      ) : filteredLogs.length === 0 ? (
+          <Alert severity="info">No audit records match the selected filters.</Alert>
       ) : (
         <Paper>
             <TableContainer>
@@ -258,6 +310,7 @@ export default function AuditTrail({ token }: AuditTrailProps) {
                             <TableCell sx={{ fontFamily: 'monospace' }}>{row.actor}</TableCell>
                             <TableCell><Chip label={row.action} size="small" variant="outlined" /></TableCell>
                             <TableCell sx={{ fontFamily: 'monospace' }}>{row.resourceId}</TableCell>
+                            <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{row.correlationId ?? '—'}</TableCell>
                             <TableCell>
                                 <Chip
                                     label={row.result}
@@ -326,6 +379,12 @@ export default function AuditTrail({ token }: AuditTrailProps) {
                     <Typography variant="caption" color="text.secondary">Action</Typography>
                     <div><Chip label={selectedLog.action} size="small" variant="outlined" /></div>
                 </Grid>
+                <Grid item xs={12}>
+                    <Typography variant="caption" color="text.secondary">Correlation ID</Typography>
+                    <Typography variant="body1" sx={{ fontFamily: 'monospace' }}>
+                      {selectedLog.correlationId ?? 'Not available'}
+                    </Typography>
+                </Grid>
               </Grid>
 
               <Divider />
@@ -353,10 +412,6 @@ export default function AuditTrail({ token }: AuditTrailProps) {
                     {selectedLog.previousHash}
                 </Paper>
               </Box>
-
-              <Alert severity="success" sx={{ mt: 2 }}>
-                Hash chain verified. Record is immutable.
-              </Alert>
 
             </Stack>
           )}

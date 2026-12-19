@@ -89,6 +89,26 @@ curl --cacert "$HOME/.cache/zossen/certificates/ca.pem" \
 
 The endpoint returns `ALLOW` and the authenticated certificate identity. On a fresh certificate directory the initial payment-service keystore is `payment-service-1.p12`; each rotation increments that generation number. A request without a client certificate, or with an untrusted, expired, revoked, or superseded certificate, fails during the TLS handshake. Rotating a service identity supersedes its earlier certificate. The keystore password is configurable with `zossen.certificates.store-password`; the default is for this local demo only.
 
+## Security dashboard and audit operations
+
+The administrator dashboard is available in the UI when signed in as David, and is backed by `GET /security-operations/admin/dashboard` (administrator token required). Request counters represent gateway policy decisions; session, certificate, failed-authentication, and risk counts use the current local state.
+
+Every HTTP request receives an `X-Correlation-ID` response header. A valid caller-provided ID containing up to 128 letters, digits, `.`, `_`, `:`, or `-` is preserved; otherwise the server generates one. Audit events record the request ID, and the ID participates in each event's hash.
+
+Audit records and chain verification require an auditor or administrator bearer token. They support optional filters:
+
+```sh
+curl -sG http://localhost:8080/ztrust/audit/logs \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "actor=alice" \
+  --data-urlencode "correlationId=$CORRELATION_ID" | jq
+
+curl -s http://localhost:8080/ztrust/audit/verify \
+  -H "Authorization: Bearer $TOKEN" | jq
+```
+
+The Audit Trail screen supports actor, risk, and correlation-ID filtering and reports the live result of hash-chain verification rather than assuming integrity.
+
 ## Legacy direct login
 
 Charlie (auditor) authenticates with a password and immediately receives a token:

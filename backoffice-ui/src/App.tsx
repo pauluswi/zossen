@@ -3,9 +3,11 @@ import { Activity, BadgeCheck, Fingerprint, LogOut, ShieldCheck } from 'lucide-r
 import axios from 'axios'
 import CssBaseline from '@mui/material/CssBaseline'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
+import Button from '@mui/material/Button'
 import Login from './Login'
 import Approvals from './Approvals'
 import AuditTrail from './AuditTrail'
+import SecurityDashboard from './SecurityDashboard'
 
 interface LogEntry {
   msg: string;
@@ -65,6 +67,7 @@ function App() {
   const [token, setToken] = useState<string | null>(null)
   const [currentUser, setCurrentUser] = useState<string | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
+  const [showSecurityDashboard, setShowSecurityDashboard] = useState(false)
 
   const addLog = (msg: string, type: LogEntry['type'] = 'info') => {
     setLogs(prev => [{ msg, type, time: new Date().toLocaleTimeString() }, ...prev])
@@ -73,6 +76,7 @@ function App() {
   const handleLoginSuccess = (newToken: string, username: string) => {
     setToken(newToken)
     setCurrentUser(username)
+    setShowSecurityDashboard(username === 'david')
     setLogs([{ msg: `Secure session started for ${username}.`, type: 'success', time: new Date().toLocaleTimeString() }])
   }
 
@@ -88,6 +92,7 @@ function App() {
     }
     setToken(null)
     setCurrentUser(null)
+    setShowSecurityDashboard(false)
     setLogs([])
   }
 
@@ -104,6 +109,15 @@ function App() {
               <span className="brand-name">zossen<span> / operations</span></span>
             </a>
             <div className="topbar-right">
+              {currentUser === 'david' && (
+                <Button
+                  variant={showSecurityDashboard ? 'contained' : 'outlined'}
+                  size="small"
+                  onClick={() => setShowSecurityDashboard((visible) => !visible)}
+                >
+                  {showSecurityDashboard ? 'Approvals' : 'Security dashboard'}
+                </Button>
+              )}
               <span className="environment-badge"><span className="status-dot" /> Local demo</span>
               <span className="topbar-divider" />
               <div className="user-summary">
@@ -120,8 +134,10 @@ function App() {
             <div className="workspace-heading">
               <div>
                 <div className="eyebrow"><span className="eyebrow-line" /> ZERO-TRUST BACKOFFICE</div>
-                <h1>{currentUser === 'charlie' ? 'Audit & oversight' : 'Transaction approvals'}</h1>
-                <p>Review sensitive activity with identity, policy, and audit controls in one place.</p>
+                <h1>{showSecurityDashboard ? 'Security operations' : currentUser === 'charlie' ? 'Audit & oversight' : 'Transaction approvals'}</h1>
+                <p>{showSecurityDashboard
+                  ? 'Monitor policy decisions, sessions, authentication failures, and certificate health.'
+                  : 'Review sensitive activity with identity, policy, and audit controls in one place.'}</p>
               </div>
               <div className="secure-session"><BadgeCheck size={17} /><span>Secure session active</span></div>
             </div>
@@ -145,7 +161,9 @@ function App() {
 
             <div className="workspace-grid">
               <section className="primary-workspace">
-                {currentUser === 'charlie' ? (
+                {showSecurityDashboard ? (
+                  <SecurityDashboard token={token} />
+                ) : currentUser === 'charlie' ? (
                   <AuditTrail token={token} />
                 ) : (
                   <Approvals

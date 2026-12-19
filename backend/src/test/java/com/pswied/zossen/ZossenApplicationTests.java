@@ -128,6 +128,57 @@ class ZossenApplicationTests {
     }
 
     @Test
+    void securityDashboard_requiresAdministratorAndReturnsLiveMetrics() throws Exception {
+        mockMvc.perform(get("/security-operations/admin/dashboard"))
+                .andExpect(status().isUnauthorized());
+
+        String adminToken = tokenGenerator.generateToken("admin", List.of("ROLE_ADMIN"));
+        mockMvc.perform(get("/security-operations/admin/dashboard")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.totalRequests").isNumber())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.activeCertificates").value(5));
+    }
+
+    @Test
+    void auditApi_filtersByCorrelationIdAndVerifiesHashChain() throws Exception {
+        String aliceToken = bankingToken("alice", List.of("ROLE_BANK_TELLER"), "BRANCH", false);
+        mockMvc.perform(get("/api/accounts")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .header("X-Correlation-ID", "dashboard-correlation-01"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Correlation-ID", "dashboard-correlation-01"));
+
+        String auditorToken = tokenGenerator.generateToken("charlie", List.of("ROLE_BANK_AUDITOR"));
+        mockMvc.perform(get("/ztrust/audit/logs")
+                        .param("correlationId", "dashboard-correlation-01")
+                        .header("Authorization", "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.length()").value(1))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$[0].correlationId").value("dashboard-correlation-01"));
+
+        mockMvc.perform(get("/ztrust/audit/verify")
+                        .header("Authorization", "Bearer " + auditorToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.status").value("INTEGRITY_VERIFIED"));
+    }
+
+    @Test
+    void auditApi_deniesUsersWithoutAuditRole() throws Exception {
+        String tellerToken = bankingToken("alice", List.of("ROLE_BANK_TELLER"), "BRANCH", false);
+
+        mockMvc.perform(get("/ztrust/audit/logs")
+                        .header("Authorization", "Bearer " + tellerToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void serviceIdentityAdmin_requiresBankAdministratorAndListsCertificates() throws Exception {
         mockMvc.perform(get("/service-identity/admin/certificates"))
                 .andExpect(status().isUnauthorized());

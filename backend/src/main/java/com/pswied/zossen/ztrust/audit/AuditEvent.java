@@ -10,6 +10,7 @@ public class AuditEvent {
     private String resourceId;
     private String result;
     private String details;
+    private String correlationId;
     private RiskLevel riskLevel;
     private String hash;
     private String previousHash;
@@ -17,7 +18,9 @@ public class AuditEvent {
     // Constructors, Getters, Setters
     public AuditEvent() {}
 
-    public AuditEvent(String id, Instant timestamp, String actor, String action, String resourceId, String result, String details, RiskLevel riskLevel, String previousHash) {
+    public AuditEvent(String id, Instant timestamp, String actor, String action, String resourceId,
+                      String result, String details, String correlationId, RiskLevel riskLevel,
+                      String previousHash) {
         this.id = id;
         this.timestamp = timestamp;
         this.actor = actor;
@@ -25,6 +28,7 @@ public class AuditEvent {
         this.resourceId = resourceId;
         this.result = result;
         this.details = details;
+        this.correlationId = correlationId;
         this.riskLevel = riskLevel;
         this.previousHash = previousHash;
     }
@@ -50,6 +54,9 @@ public class AuditEvent {
     public String getDetails() { return details; }
     public void setDetails(String details) { this.details = details; }
 
+    public String getCorrelationId() { return correlationId; }
+    public void setCorrelationId(String correlationId) { this.correlationId = correlationId; }
+
     public RiskLevel getRiskLevel() { return riskLevel; }
     public void setRiskLevel(RiskLevel riskLevel) { this.riskLevel = riskLevel; }
 
@@ -69,6 +76,7 @@ public class AuditEvent {
                 ", resourceId='" + resourceId + '\'' +
                 ", result='" + result + '\'' +
                 ", details='" + details + '\'' +
+                ", correlationId='" + correlationId + '\'' +
                 ", riskLevel=" + riskLevel +
                 ", hash='" + hash + '\'' +
                 ", previousHash='" + previousHash + '\'' +

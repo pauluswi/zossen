@@ -1,6 +1,5 @@
 package com.pswied.zossen.mockidp;
 
-import com.nimbusds.jwt.SignedJWT;
 import com.pswied.zossen.mockidp.jwt.JwtKeyProvider;
 import com.pswied.zossen.mockidp.jwt.JwtTokenGenerator;
 import com.pswied.zossen.mockidp.session.MockRefreshToken;
@@ -185,7 +184,7 @@ public class OidcService {
 
     private AuthorizationResponse issueAuthorizationCode(AuthenticatedIdentity identity,
                                                           PendingAuthorization pending) {
-        String code = randomToken(32);
+        String code = randomToken();
         authorizationCodes.put(sha256(code), new AuthorizationCode(identity, pending));
         auditService.logTransaction(identity.username(), "AUTHORIZATION_CODE_ISSUED", CLIENT_ID,
                 "SUCCESS", "Authorization code issued using PKCE S256");
@@ -257,7 +256,7 @@ public class OidcService {
         }
         String accessToken = tokenGenerator.generateToken(identity.username(), List.of(identity.role()),
                 identity.department(), identity.mfaAuthenticated(), session, scope);
-        String refreshToken = randomToken(32);
+        String refreshToken = randomToken();
         refreshTokenRepository.save(new MockRefreshToken(sha256(refreshToken), identity.username(),
                 session.getId(), now.plusSeconds(SESSION_SECONDS), identity.mfaAuthenticated(), scope));
         String idToken = nonce == null ? null : tokenGenerator.generateIdToken(
@@ -339,8 +338,8 @@ public class OidcService {
         }
     }
 
-    private String randomToken(int length) {
-        byte[] bytes = new byte[length];
+    private String randomToken() {
+        byte[] bytes = new byte[32];
         secureRandom.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }

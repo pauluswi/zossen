@@ -14,6 +14,7 @@ import java.util.Map;
  * into appropriate HTTP responses.
  */
 @ControllerAdvice
+@SuppressWarnings("unused")
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(PolicyDecisionException.class)

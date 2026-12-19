@@ -134,12 +134,11 @@ export default function Approvals({ token, onLog }: ApprovalsProps) {
 
   // Filter Logic
   const filteredApprovals = approvals.filter((item) => {
-    if (type !== 'ALL' && item.type !== type) return false;
-    if (refNo && !item.ref.includes(refNo)) return false;
     const approvalDate = item.date.slice(0, 10);
-    if (startDate && approvalDate < startDate) return false;
-    if (endDate && approvalDate > endDate) return false;
-    return true;
+    return (type === 'ALL' || item.type === type) &&
+      (!refNo || item.ref.includes(refNo)) &&
+      (!startDate || approvalDate >= startDate) &&
+      (!endDate || approvalDate <= endDate);
   });
 
   // Sorting Logic

@@ -7,6 +7,8 @@ import com.nimbusds.jwt.SignedJWT;
 import com.pswied.zossen.mockidp.jwt.JwtKeyProvider;
 import com.pswied.zossen.mockidp.session.MockSession;
 import com.pswied.zossen.mockidp.session.MockSessionService;
+import com.pswied.zossen.serviceidentity.MutualTlsServiceEndpoint;
+import com.pswied.zossen.serviceidentity.ServiceCertificateManager;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import org.junit.jupiter.api.Test;
@@ -23,14 +25,31 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.io.IOException;
+import java.io.InputStream;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.TrustManagerFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:zossen-test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
-        "zossen.security.key-directory=target/test-keys"
+        "zossen.security.key-directory=target/test-keys",
+        "zossen.certificates.directory=target/test-certificates",
+        "zossen.mtls.port=0"
 })
 @AutoConfigureMockMvc
 class ZossenApplicationTests {
@@ -49,6 +68,12 @@ class ZossenApplicationTests {
 
     @Autowired
     private MockSessionService sessionService;
+
+    @Autowired
+    private ServiceCertificateManager certificateManager;
+
+    @Autowired
+    private MutualTlsServiceEndpoint mtlsEndpoint;
 
     @Test
     void approveTransaction_withAdminRole_shouldSucceed() throws Exception {
@@ -100,6 +125,73 @@ class ZossenApplicationTests {
     void healthEndpoint_shouldBeAvailableWithoutAuthentication() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void serviceIdentityAdmin_requiresBankAdministratorAndListsCertificates() throws Exception {
+        mockMvc.perform(get("/service-identity/admin/certificates"))
+                .andExpect(status().isUnauthorized());
+
+        String adminToken = tokenGenerator.generateToken("admin", List.of("ROLE_ADMIN"));
+        mockMvc.perform(get("/service-identity/admin/certificates")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$[?(@.serviceName == 'payment-service')]").isNotEmpty())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$[0].keyStorePath").doesNotExist());
+    }
+
+    @Test
+    void mutualTlsEndpoint_acceptsRegisteredServiceCertificate() throws Exception {
+        HttpResponse<String> response = sendMtlsRequest(certificateManager.clientSslContext("payment-service"));
+
+        assertEquals(200, response.statusCode());
+        assertEquals("ALLOW", objectMapper.readTree(response.body()).get("status").asText());
+        assertEquals("CN=payment-service", objectMapper.readTree(response.body()).get("service").asText());
+    }
+
+    @Test
+    void mutualTlsEndpoint_rejectsConnectionWithoutClientCertificate() throws Exception {
+        SSLContext context = certificateManager.clientSslContextWithoutCertificate();
+
+        assertThrows(IOException.class, () -> sendMtlsRequest(context));
+    }
+
+    @Test
+    void mutualTlsEndpoint_rejectsCertificateFromUnknownAuthority() throws Exception {
+        assertThrows(IOException.class, () -> sendMtlsRequest(unknownAuthorityClientContext()));
+    }
+
+    @Test
+    void mutualTlsEndpoint_rejectsRevokedCertificateDuringHandshake() throws Exception {
+        ServiceCertificateManager.CertificateRecord activeCertificate = certificateManager.listCertificates().stream()
+                .filter(certificate -> "audit-service".equals(certificate.serviceName()))
+                .filter(certificate -> "ACTIVE".equals(certificate.status()))
+                .findFirst()
+                .orElseThrow();
+        certificateManager.revokeCertificate(activeCertificate.serialNumber(), "Integration test revocation");
+
+        SSLContext revokedClientContext =
+                certificateManager.clientSslContextForSerial(activeCertificate.serialNumber());
+        assertThrows(IOException.class, () -> sendMtlsRequest(revokedClientContext));
+    }
+
+    @Test
+    void certificateRotation_supersedesOldCertificateAndActivatesReplacement() throws Exception {
+        ServiceCertificateManager.CertificateRecord previousCertificate = certificateManager.listCertificates().stream()
+                .filter(certificate -> "fraud-service".equals(certificate.serviceName()))
+                .filter(certificate -> "ACTIVE".equals(certificate.status()))
+                .findFirst()
+                .orElseThrow();
+        ServiceCertificateManager.CertificateRecord replacement =
+                certificateManager.rotateCertificate("fraud-service", 365);
+
+        assertEquals("SUPERSEDED", certificateManager.findCertificate(previousCertificate.serialNumber()).status());
+        assertThrows(IOException.class, () -> sendMtlsRequest(
+                certificateManager.clientSslContextForSerial(previousCertificate.serialNumber())));
+        assertEquals(200, sendMtlsRequest(certificateManager.clientSslContext("fraud-service")).statusCode());
+        assertEquals("ACTIVE", replacement.status());
     }
 
     @Test
@@ -637,5 +729,60 @@ class ZossenApplicationTests {
     private String bankingToken(String username, List<String> roles, String department, boolean mfaAuthenticated) {
         return tokenFor(username, roles, department, mfaAuthenticated,
                 "openid profile email accounts:read transfers:read transfers:create transfers:approve");
+    }
+
+    private HttpResponse<String> sendMtlsRequest(SSLContext sslContext) throws IOException, InterruptedException {
+        HttpClient client = HttpClient.newBuilder().sslContext(sslContext).build();
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create("https://127.0.0.1:" + mtlsEndpoint.port() + "/identity"))
+                .GET()
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private SSLContext unknownAuthorityClientContext() throws Exception {
+        Path certificateDirectory = Path.of("target/test-certificates");
+        Path untrustedKeyStorePath = certificateDirectory.resolve("untrusted-client.p12");
+        Files.deleteIfExists(untrustedKeyStorePath);
+        String password = "zossen-demo-only";
+        ProcessBuilder keytool = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                "-genkeypair", "-alias", "untrusted-client",
+                "-keyalg", "RSA", "-keysize", "2048",
+                "-dname", "CN=payment-service", "-ext", "EKU=clientAuth",
+                "-validity", "365", "-storetype", "PKCS12",
+                "-keystore", untrustedKeyStorePath.toString(),
+                "-storepass:env", "ZOSSEN_KEYSTORE_PASSWORD",
+                "-keypass:env", "ZOSSEN_KEYSTORE_PASSWORD", "-noprompt")
+                .redirectErrorStream(true);
+        keytool.environment().put("ZOSSEN_KEYSTORE_PASSWORD", password);
+        Process process = keytool.start();
+        String output;
+        try (InputStream input = process.getInputStream()) {
+            output = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        assertEquals(0, process.waitFor(), output);
+
+        KeyStore clientKeys = KeyStore.getInstance("PKCS12");
+        try (InputStream input = Files.newInputStream(untrustedKeyStorePath)) {
+            clientKeys.load(input, password.toCharArray());
+        }
+        KeyManagerFactory keyManagerFactory =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keyManagerFactory.init(clientKeys, password.toCharArray());
+
+        KeyStore serverTrust = KeyStore.getInstance("PKCS12");
+        serverTrust.load(null, password.toCharArray());
+        CertificateFactory certificateFactory = CertificateFactory.getInstance("X.509");
+        try (InputStream input = Files.newInputStream(certificateDirectory.resolve("ca.pem"))) {
+            serverTrust.setCertificateEntry("zossen-local-ca", certificateFactory.generateCertificate(input));
+        }
+        TrustManagerFactory trustManagerFactory =
+                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trustManagerFactory.init(serverTrust);
+
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(keyManagerFactory.getKeyManagers(), trustManagerFactory.getTrustManagers(), null);
+        return context;
     }
 }

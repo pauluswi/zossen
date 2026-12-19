@@ -35,6 +35,8 @@ public class SecurityConfig {
                     .hasAnyAuthority("ROLE_ADMIN", "ROLE_BANK_ADMIN")
                 .requestMatchers("/oauth2/admin/**")
                     .hasAnyAuthority("ROLE_ADMIN", "ROLE_BANK_ADMIN")
+                .requestMatchers("/service-identity/admin/**")
+                    .hasAnyAuthority("ROLE_ADMIN", "ROLE_BANK_ADMIN")
                 .requestMatchers("/userinfo").authenticated()
                 .requestMatchers("/mock-idp/logout").authenticated()
                 .requestMatchers("/error").permitAll()

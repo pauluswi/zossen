@@ -63,6 +63,32 @@ curl -i -X POST http://localhost:8080/api/transfers \
 
 Use the returned transfer `id` to read, approve, or reject it. Approving a newly created account-to-account transfer moves the amount between synthetic balances; the seeded showcase transfers have no linked accounts and therefore do not change balances. Rejection requires a JSON body such as `{"reason":"Supporting documentation is missing"}` and does not change balances. The Approvals screen uses these API endpoints rather than browser-only mock state.
 
+## Local certificate authority and mTLS
+
+The backend creates a local CA and service certificates in `~/.cache/zossen/certificates` on first startup. The keystores are local-only and permission-restricted. The HTTP API on port `8080` administers the registry (admin bearer token required); the separate mTLS listener binds only to loopback on port `8443`.
+
+The registry routes support listing/details, issuing a certificate, rotation, and revocation:
+
+```text
+GET  /service-identity/admin/certificates
+GET  /service-identity/admin/certificates/{serialNumber}
+GET  /service-identity/admin/ca
+POST /service-identity/admin/certificates/{serviceName}
+POST /service-identity/admin/certificates/{serviceName}/rotate
+POST /service-identity/admin/certificates/{serialNumber}/revoke
+```
+
+Only `payment-service`, `account-service`, `fraud-service`, and `audit-service` identities may receive client certificates. Issue and rotation requests accept `{"validityDays":365}`; revocation requires a reason. The actual TLS handshake validates the local CA chain, certificate validity, registered subject identity, and current revocation status. A trusted payment-service certificate can call the TLS-only endpoint:
+
+```sh
+curl --cacert "$HOME/.cache/zossen/certificates/ca.pem" \
+  --cert-type P12 \
+  --cert "$HOME/.cache/zossen/certificates/payment-service-1.p12:zossen-demo-only" \
+  https://localhost:8443/identity
+```
+
+The endpoint returns `ALLOW` and the authenticated certificate identity. On a fresh certificate directory the initial payment-service keystore is `payment-service-1.p12`; each rotation increments that generation number. A request without a client certificate, or with an untrusted, expired, revoked, or superseded certificate, fails during the TLS handshake. Rotating a service identity supersedes its earlier certificate. The keystore password is configurable with `zossen.certificates.store-password`; the default is for this local demo only.
+
 ## Legacy direct login
 
 Charlie (auditor) authenticates with a password and immediately receives a token:

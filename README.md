@@ -21,15 +21,73 @@ The architecture emphasizes **traceability, immutability, and explicit verificat
 *   **Immutable, Hash-Chained Audit Trail**: An audit log designed to be tamper-evident, a core requirement for compliance.
 *   **Automated Risk Classification**: Events are automatically classified (`INFO`, `WARNING`, `CRITICAL`), enabling focused regulatory reporting.
 *   **Strict Role-Based Access Control (RBAC)**: A clear separation of duties is enforced between operational roles (e.g., `Supervisor`) and oversight roles (e.g., `Auditor`).
-*   **Secure, Decoupled Architecture**: The system is built with decoupled microservices (Java/Spring Boot) and a modern frontend (React), communicating via secure, token-based APIs.
+*   **Modular, Mock-First Architecture**: A React frontend and Spring Boot backend use local identity and banking mocks, communicating through token-protected APIs.
 
-This showcase serves as a practical example of how to build secure, compliant, and modern banking systems.
+This showcase provides an educational example of security controls and architecture patterns relevant to modern banking systems.
+
+---
+
+## 🏗️ Architecture at a Glance
+
+```mermaid
+flowchart LR
+    Roles[Supervisor · Auditor · Administrator] --> UI[React / Material UI<br/>Vite :5173]
+
+    subgraph Backend["Single Spring Boot application · localhost:8080"]
+        IdP[Local Mock OIDC Provider]
+        API[REST APIs + Spring Security<br/>JWT and session validation]
+        PEP[Z-Trust Gateway<br/>RBAC · ABAC · risk policies]
+        Banking[Mock Banking Service]
+        Operations[Security Operations APIs]
+        Audit[Audit Service<br/>SHA-256 hash chain]
+        Certificates[Local CA / Certificate Service]
+        Simulation[Security Simulation Runner]
+        Listener[Loopback mTLS Listener<br/>:8443]
+
+        API -->|Banking requests| PEP
+        API -->|Admin and audit requests| Operations
+        PEP -->|Permitted transactions| Banking
+        PEP -->|Decisions and actions| Audit
+        Operations --> Audit
+        Operations --> Certificates
+        Operations --> Simulation
+        Simulation -->|Local mTLS scenario| Listener
+        Certificates -. manages certificates .-> Listener
+    end
+
+    UI <-->|Authorization code + PKCE<br/>RS256 tokens| IdP
+    UI -->|Bearer REST calls<br/>forwarded by Vite proxy| API
+    Banking --> MockData[(In-memory mock accounts<br/>and transfers)]
+    IdP --> Store[(Local H2 persistence)]
+    Audit -->|Persisted audit events| Store
+```
+
+The local demo has one Spring Boot backend rather than separately deployed microservices. Vite serves the React backoffice and proxies its OIDC and API requests to that backend. The identity provider, banking catalog, certificate authority, and simulation scenarios are local showcase components; no external identity provider, bank, or cloud platform is contacted.
+
+**Request and trust flow:** Users authenticate through the local OIDC provider using authorization code with PKCE. The backend validates RS256 tokens and active sessions before API handling. Banking operations pass through the Z-Trust policy enforcement point, which evaluates role, department, and transaction risk; outcomes can be `ALLOW`, `DENY`, or `STEP_UP`. Allowed transactions operate on mock accounts and transfers.
+
+**Audit and service identity:** Policy decisions and significant actions are stored as a SHA-256 hash-chained audit trail in local H2 storage for independent review and chain verification. The local CA manages certificates for the service-identity demonstration, which uses a separate loopback mTLS listener on port `8443`.
+
+---
+
+## 🏦 Why Zero Trust Matters in Banking and FSI
+
+Banks and the broader financial services industry (FSI)—including payments, insurance, and investment services—handle valuable funds and sensitive personal and financial data. A compromised account, insider misuse, or an over-privileged service can lead to fraud, privacy harm, operational disruption, and difficult investigations. Network location alone is not enough to establish trust, especially as employees, applications, and service providers interact across system boundaries.
+
+Zero-Trust principles help address these risks by verifying each identity and request, granting only the access needed, and evaluating sensitive actions in context. In practice, that supports:
+
+- **Separation of duties:** distinct operational and oversight roles, with controls against self-approval.
+- **Risk-aware authorization:** additional verification for high-risk actions rather than treating every valid login as sufficient.
+- **Service identity:** authenticated, encrypted service-to-service connections with managed certificates.
+- **Accountability:** attributable, tamper-evident records that support audit, incident response, and review.
+
+This showcase makes those ideas observable through mock approvals, policy decisions, simulated step-up authentication, local mTLS, and a hash-chained audit trail. It is an educational demonstration, not a production banking system or a claim of regulatory compliance; applicable requirements depend on the institution and jurisdiction.
 
 ---
 
 ## 🚀 Local Development
 
-The showcase runs directly on your machine; Docker and external identity, banking, or cloud platforms are not required. The identity provider and banking behavior are local mocks. User accounts, sessions, refresh tokens, and RSA signing keys are stored under `~/.cache/zossen`; transient audit events, MFA challenges, and authorization codes remain in memory.
+The showcase runs directly on your machine; Docker and external identity, banking, or cloud platforms are not required. The identity provider and banking behavior are local mocks. User accounts, sessions, refresh tokens, RSA signing keys, and hash-chained audit events persist under `~/.cache/zossen`; MFA challenges, authorization codes, and mock accounts and transfers remain in memory.
 
 **Prerequisites:** Java 25, Node.js, npm, and internet access on first run. If Maven is not installed, the script downloads Maven 3.9.12 into your user cache (`~/.cache/zossen`).
 
@@ -66,7 +124,7 @@ High-level diagrams and specifications that define the system's structure and be
 - **[Architecture Decision Records (ADRs)](docs/architecture/ADR/)**: Documented architectural decisions and their rationale.
 - **[Architectural Trade-Offs](docs/architecture/TRADE-OFF.md)**: Summary of key architectural trade-offs made.
 - **[European Standards and Regulatory Alignment](docs/EUROPEAN_STANDARDS.md)**: Details on how the project aligns with European financial regulations and information security standards.
-- **[Architecture Diagram](docs/Arch.md)**: Visual overview of all system components and their interactions.
+- **[Architecture Diagram and Explanation](#architecture-at-a-glance)**: Visual overview of the local components, request flow, and trust boundaries.
 - **[Authentication Flow](docs/AUTH_FLOW.md)**: Step-by-step diagram of the user authentication and token flow.
 - **[Audit & Risk Event Specification](docs/AUDIT_RISK_EVENT.md)**: The detailed design document for the BaFin-style audit and risk engine.
 

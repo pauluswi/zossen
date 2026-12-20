@@ -36,49 +36,40 @@ This directory contains the frontend application for the Zossen project, a moder
 
 ## 🌊 User Flow for Showcase
 
-This application is designed to demonstrate a clear, role-based "separation of duties" workflow between a **Supervisor** (who performs actions) and an **Auditor** (who reviews them).
+This mock-first journey demonstrates separation of duties: a **Supervisor** approves a transaction, an **Auditor** verifies the audit record, and an **Administrator** reviews security operations. All identities and banking data are synthetic; no external platform is used.
 
-### Step 1: Login as Supervisor
+### 1. Sign in as Supervisor
 
-First, simulate the role of an operational supervisor who needs to approve a high-risk transaction.
+Choose **Bob — Supervisor / Operations**, enter the demo password `DemoPass123!`, and provide the one-time code displayed by the local mock identity provider.
 
-1. Select **Bob — Supervisor / Operations** from the dropdown. All demo accounts use `DemoPass123!`.
-2. Click **Sign In**, then enter the one-time code displayed by the local mock IdP.
+![Current login screen](../screenshots/ui-journey/01-login.png)
 
-![Login Page](../screenshots/login_spv.png)
----
+![Local mock MFA challenge](../screenshots/ui-journey/02-mfa.png)
 
-### Step 2: Approve a Transaction
+### 2. Approve a transaction
 
-As the Supervisor, you are presented with a list of pending approvals.
+Review the pending items and approve one using the green checkmark. The transaction is removed from the queue and a success notification appears. Sign out when finished.
 
-1.  On any row in the "Pending Approvals" table, click the **green checkmark icon** to approve the transaction.
-2.  The row will disappear from the list, and a success notification will appear. In the background, this action has been securely logged by the Z-Trust audit engine.
-3.  **Logout** using the button in the top-right corner.
+![Supervisor approvals](../screenshots/ui-journey/03-supervisor-approvals.png)
 
-![Approvals](../screenshots/approvals.png)
----
+![Approval recorded](../screenshots/ui-journey/04-approval-recorded.png)
 
-### Step 3: Login as Auditor
+### 3. Verify as Auditor
 
-Now, switch roles to an independent auditor who needs to review all system activities.
+Sign in as **Charlie — Auditor / Compliance**. Find the supervisor’s `EXECUTE_APPROVAL` event in the audit trail and open it to inspect its cryptographic proof.
 
-1. Select **Charlie — Auditor / Compliance** from the Login page.
-2. Click **Sign In**. This demo account does not require MFA.
+![Auditor audit trail](../screenshots/ui-journey/05-auditor-audit-trail.png)
 
----
-![Login Auditor](../screenshots/login_auditor.png)
-### Step 4: Review the Audit Trail
+![Audit event and hash-chain proof](../screenshots/ui-journey/06-audit-event-proof.png)
 
-As the Auditor, you are presented with the immutable Audit Trail.
+### 4. Review security operations
 
-1.  You will see a list of all system events, including the transaction you just approved as the Supervisor. The risk level is automatically classified (e.g., `INFO`).
-2.  The list is pre-populated with **CRITICAL** and **WARNING** events to demonstrate risk classification.
+Sign in as **David — Administrator** and complete the local mock MFA challenge to review policy, session, authentication, certificate, and high-risk-event metrics.
 
-![Audit Trail Summary](../screenshots/audit-trail.png)
+![Administrator security operations overview](../screenshots/ui-journey/07-security-overview.png)
 
-3.  Click on any row to open a details panel, which includes the **cryptographic hash chain**, proving the log's integrity.
+Open **Simulation lab** and run **High-risk transfer without MFA**. The result is `STEP_UP` (`HTTP 428`): policy requires additional authentication before approval.
 
-![Audit Trail Detail](../screenshots/audit-trail-detail.png)
+![Security simulation requiring step-up authentication](../screenshots/ui-journey/08-step-up-simulation.png)
 
-This flow demonstrates the core principle of Zero-Trust: every privileged action is authenticated, authorized, and immutably recorded for independent review.
+The images in `screenshots/` outside `screenshots/ui-journey/` are retained as historical captures; they show an earlier UI and are not part of this walkthrough.

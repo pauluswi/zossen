@@ -19,6 +19,18 @@ export default defineConfig({
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
+      '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/security-operations': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/service-identity': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
       '/backoffice': {
         target: 'http://localhost:8080',
         changeOrigin: true,

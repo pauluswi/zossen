@@ -1,5 +1,6 @@
 package com.pswied.zossen.ztrust.audit;
 
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -9,8 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,15 +22,23 @@ public class AuditService {
 
     private static final Logger logger = LoggerFactory.getLogger("AUDIT_LOG");
     private final RiskClassifier riskClassifier;
-    
-    // In-memory storage for demonstration. In prod, this would be a database.
-    private final List<AuditEvent> eventStore = Collections.synchronizedList(new ArrayList<>());
+    private final PersistedAuditEventRepository eventRepository;
     private static final String GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
     private String lastHash = GENESIS_HASH;
 
-    public AuditService(RiskClassifier riskClassifier) {
+    public AuditService(RiskClassifier riskClassifier, PersistedAuditEventRepository eventRepository) {
         this.riskClassifier = riskClassifier;
-        createInitialMockData();
+        this.eventRepository = eventRepository;
+    }
+
+    @PostConstruct
+    public synchronized void initialize() {
+        List<PersistedAuditEvent> persistedEvents = eventRepository.findAllByOrderBySequenceAsc();
+        if (persistedEvents.isEmpty()) {
+            createInitialMockData();
+        } else {
+            lastHash = persistedEvents.getLast().toAuditEvent().getHash();
+        }
     }
 
     private void createInitialMockData() {
@@ -66,9 +73,8 @@ public class AuditService {
         String signature = calculateHash(event);
         event.setHash(signature);
         
-        // Update chain
+        eventRepository.saveAndFlush(new PersistedAuditEvent(event));
         lastHash = signature;
-        eventStore.add(event);
 
         // Log to console/file as well
         logger.info("AUDIT_EVENT | id={} | time={} | risk={} | actor={} | action={} | hash={}",
@@ -102,7 +108,9 @@ public class AuditService {
     }
 
     public synchronized List<AuditEvent> getAuditLogs() {
-        return new ArrayList<>(eventStore); // Return copy
+        return eventRepository.findAllByOrderBySequenceAsc().stream()
+                .map(PersistedAuditEvent::toAuditEvent)
+                .toList();
     }
 
     /**
@@ -111,7 +119,8 @@ public class AuditService {
      */
     public synchronized boolean verifyChain() {
         String previousHash = GENESIS_HASH;
-        for (AuditEvent event : eventStore) {
+        for (PersistedAuditEvent persistedEvent : eventRepository.findAllByOrderBySequenceAsc()) {
+            AuditEvent event = persistedEvent.toAuditEvent();
             // Check if the previous hash matches the one stored in the current event
             if (!event.getPreviousHash().equals(previousHash)) {
                 logger.error("Chain tamper detected! Event ID: {}. Expected previous hash: {}, but got: {}",

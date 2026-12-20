@@ -213,4 +213,4 @@ GET    /mock-idp/admin/sessions
 PATCH  /mock-idp/admin/sessions/{sessionId}/revoke
 ```
 
-Accounts, password hashes, failed-login counters, and sessions are stored in the local H2 file database at `~/.cache/zossen/zossen.mv.db`. MFA challenges and audit events are in memory. This is a development showcase, not a production identity provider.
+Accounts, password hashes, failed-login counters, sessions, and hash-chained audit events are stored in the local H2 file database at `~/.cache/zossen/zossen.mv.db`. Audit records are loaded in insertion order at startup so the chain continues across restarts. MFA challenges and authorization codes remain in memory. This is a development showcase, not a production identity provider.

@@ -19,9 +19,9 @@ We will implement an immutable, hash-chained audit log for all critical and secu
     *   **Complexity**: Adds complexity to the audit logging mechanism compared to simple append-only logs.
     *   **Performance Overhead**: Calculating and storing hashes for each event introduces a minor performance overhead, though typically acceptable for audit logs.
     *   **Storage**: Requires storing the `previousHash` for each event, slightly increasing storage requirements.
-    *   **In-Memory Limitation (Showcase)**: For the showcase, the audit log is in-memory, which is not suitable for production and represents a technical debt for persistence.
+    *   **Local Database Limitation (Showcase)**: Events persist in the local H2 database and the chain resumes after restart, but database files remain mutable by a host administrator and are not an external immutable or WORM archive.
 
 ## Alternatives Considered
 *   **Simple Append-Only Logging**: Rejected because it does not provide cryptographic tamper-evidence, making it less suitable for strict regulatory environments.
 *   **Centralized Log Management (e.g., ELK Stack)**: While valuable for operational monitoring, these systems typically do not inherently provide cryptographic immutability guarantees at the individual log entry level without additional custom mechanisms.
-*   **Blockchain-based Logging**: Considered, but deemed overly complex and heavyweight for the current scope and showcase nature of the project, especially given the in-memory implementation for the prototype. Hash-chaining provides a simpler, more direct solution for the core immutability requirement.
+*   **Blockchain-based Logging**: Considered, but deemed overly complex and heavyweight for the current scope and showcase nature of the project. Hash-chaining provides a simpler way to detect modifications to the event sequence.

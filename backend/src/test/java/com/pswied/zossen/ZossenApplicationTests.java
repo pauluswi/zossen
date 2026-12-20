@@ -9,6 +9,10 @@ import com.pswied.zossen.mockidp.session.MockSession;
 import com.pswied.zossen.mockidp.session.MockSessionService;
 import com.pswied.zossen.serviceidentity.MutualTlsServiceEndpoint;
 import com.pswied.zossen.serviceidentity.ServiceCertificateManager;
+import com.pswied.zossen.ztrust.audit.AuditEvent;
+import com.pswied.zossen.ztrust.audit.AuditService;
+import com.pswied.zossen.ztrust.audit.PersistedAuditEventRepository;
+import com.pswied.zossen.ztrust.audit.RiskClassifier;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import org.junit.jupiter.api.Test;
@@ -75,6 +79,15 @@ class ZossenApplicationTests {
 
     @Autowired
     private MutualTlsServiceEndpoint mtlsEndpoint;
+
+    @Autowired
+    private AuditService auditService;
+
+    @Autowired
+    private PersistedAuditEventRepository auditEventRepository;
+
+    @Autowired
+    private RiskClassifier riskClassifier;
 
     @Test
     void approveTransaction_withAdminRole_shouldSucceed() throws Exception {
@@ -221,12 +234,30 @@ class ZossenApplicationTests {
                         "$.length()").value(1))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$[0].correlationId").value("dashboard-correlation-01"));
-
         mockMvc.perform(get("/ztrust/audit/verify")
                         .header("Authorization", "Bearer " + auditorToken))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$.status").value("INTEGRITY_VERIFIED"));
+    }
+
+    @Test
+    void auditEvents_surviveServiceReinitializationAndContinueThePersistedHashChain() {
+        long originalCount = auditEventRepository.count();
+        AuditEvent first = auditService.logTransaction("audit-persistence-test", "PERSISTENCE_CHECK",
+                "local", "SUCCESS", "Persisted audit event test");
+
+        org.junit.jupiter.api.Assertions.assertEquals(originalCount + 1, auditEventRepository.count());
+        AuditService reloadedService = new AuditService(riskClassifier, auditEventRepository);
+        reloadedService.initialize();
+        org.junit.jupiter.api.Assertions.assertTrue(reloadedService.verifyChain());
+        org.junit.jupiter.api.Assertions.assertEquals(first.getId(),
+                reloadedService.getAuditLogs().getLast().getId());
+
+        AuditEvent second = reloadedService.logTransaction("audit-persistence-test", "CHAIN_CONTINUATION",
+                "local", "SUCCESS", "Continue after service reinitialization");
+        org.junit.jupiter.api.Assertions.assertEquals(first.getHash(), second.getPreviousHash());
+        auditService.initialize();
     }
 
     @Test
